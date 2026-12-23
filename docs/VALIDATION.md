@@ -10,7 +10,12 @@ happens when an independent reviewer publishes where results disagree with
 the claims in [`CLAIMS.md`](../CLAIMS.md). The test suite and CI pass, but
 independent reviewer reproduction has not happened yet. The daily scan has
 exactly one successful workflow result so far; multi-day consistency is
-not yet proven.
+not yet proven. Known gaps (23 Dec 2026): no independent reviewer;
+customer pilot zero (highest-impact gap); no live multi-host production
+use — one-VM simulation (several processes + partition), not physical
+servers; 1,000-scenario benchmark synthetic; traction 0 stars, 0 forks;
+clean-clone reproduction 4/4 was operator-run by the owner, not
+independent validation.
 
 ## One-command reproduction
 
