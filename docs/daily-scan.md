@@ -5,19 +5,38 @@
 - Generated: 2026-12-23T08:01:04.464Z
 - Window: ledgers 66144273–66144289 (2026-12-23T07:59:34Z → 2026-12-23T08:00:54Z)
 - Scanned: **5,000 mainnet transactions** · failed: **756** (15.12%)
-- Payment-family operation failures: 463
-- Payout-relevant failures (the operator pain SettleBack recovers): **244**
+- Payment + path-payment operation failures: 463
+- Payout-relevant failures (filtered, definition below): **154**
+- Trading-offer failures excluded from that number: 436 (of which underfunded: 90)
 
-| class | count |
+Definition: payout-relevant = raw result codes in the payment, path-payment, or create-account families whose class is op_underfunded, op_no_destination, op_no_trust, op_line_full, or op_not_authorized; trading-offer failures (manageSellOffer*/manageBuyOffer*/createPassiveSellOffer*), claimable/trustline/contract failures, and slippage guards (op_under_destmin/op_over_sendmax/op_too_few_offers) are excluded.
+
+| payout class (payment/path-payment/create-account only) | count |
 |---|---|
-| op_underfunded | 235 |
+| op_underfunded | 145 |
 | op_no_destination | 0 |
 | op_no_trust | 9 |
 | op_line_full | 0 |
 | op_not_authorized | 0 |
 
+| failure family (raw result code) | count |
+|---|---|
+| trading_offer | 436 |
+| path_payment | 353 |
+| payment | 110 |
+| contract | 22 |
+| create_account | 15 |
+| other | 1 |
+| trustline | 1 |
+
 Honest scope: most mainnet failures are trading-bot slippage guards
-(`op_under_destmin` / `op_over_sendmax`); those are counted above in the
-failure rate but are not payout pain and are not claimed as such.
+(`op_under_destmin` / `op_over_sendmax`) and trading-offer failures;
+those are counted in the failure rate but are not payout pain and are
+not claimed as such. Correction (23 Dec 2026): an earlier version of
+this scan counted every `op_underfunded` — including trading-offer
+underfunded — as payout-relevant; the filtered definition above
+replaces those numbers wherever they were published.
+Consistency, stated plainly: so far there is exactly one successful
+daily-scan workflow result; multi-day consistency is not yet proven.
 
 Reproduce: `node scripts/daily-scan.mjs` · pilot kit: `npm run pilot` · evidence: `npm run reproduce`

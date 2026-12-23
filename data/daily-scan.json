@@ -14,13 +14,13 @@
   ],
   "paymentFamilyFailures": 463,
   "payoutRelevant": {
-    "op_underfunded": 235,
+    "op_underfunded": 145,
     "op_no_destination": 0,
     "op_no_trust": 9,
     "op_line_full": 0,
     "op_not_authorized": 0
   },
-  "payoutRelevantTotal": 244,
+  "payoutRelevantTotal": 154,
   "failureClasses": {
     "op_under_destmin": 269,
     "op_over_sendmax": 45,
@@ -56,5 +56,18 @@
     "pathPaymentStrictSendSrcNoTrust": 9,
     "invokeHostFunctionResourceLimitExceeded": 1,
     "manageBuyOfferCrossSelf": 1
-  }
+  },
+  "payoutDefinition": "payout-relevant = raw result codes in the payment, path-payment, or create-account families whose class is op_underfunded, op_no_destination, op_no_trust, op_line_full, or op_not_authorized; trading-offer failures (manageSellOffer*/manageBuyOffer*/createPassiveSellOffer*), claimable/trustline/contract failures, and slippage guards (op_under_destmin/op_over_sendmax/op_too_few_offers) are excluded",
+  "failureFamilies": {
+    "path_payment": 353,
+    "trading_offer": 436,
+    "payment": 110,
+    "create_account": 15,
+    "other": 1,
+    "contract": 22,
+    "trustline": 1
+  },
+  "tradingOfferFailures": 436,
+  "tradingOfferUnderfundedExcluded": 90,
+  "correction": "23 Dec 2026: originally published payout-relevant 244 counted all op_underfunded including 79 manageSellOfferUnderfunded + 11 manageBuyOfferUnderfunded (trading). Family-filtered figure for this same window is 154."
 }
