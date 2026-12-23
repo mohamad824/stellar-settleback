@@ -4,6 +4,35 @@
 > pilot, NOT traction. The operator who built SettleBack ran this; an
 > independent reviewer reproduction still has not happened.
 
+## Final run (v0.3.2 head, 24 Dec 2026)
+
+- When: 2026-12-24 ~06:31-06:35 WIB, ordered by owner ("Perbaiki")
+- From: fresh `git clone https://github.com/mohamad824/stellar-settleback`
+  at commit `5dedfe5` (v0.3.2 tag = main head), `npm install`
+  (79 packages), Node v24.22.1
+- `npm run reproduce` (offline tier): **4/4 PASS**, exit 0 — 58 tests pass
+  + 1 skipped (Postgres integration, no SETTLEBACK_PG_URL; 59-test suite);
+  synthetic benchmark 1,000 scenarios, 1,450/1,450 checks (synthetic, not
+  production proof); pilot kit offline 100 ops, 4 unsigned steps, final
+  gate DRAFT offline (reservations bound, then released on gate failure);
+  evidence inventory 23 files present (presence only).
+- This run found one inconsistency: the reproduce script hardcoded
+  "(58-test suite)"; fixed to compute pass+skipped dynamically (59).
+- CLI guard README examples verified exactly as written (real-format
+  G... addresses substituted for the placeholders): `guard reserve
+  guard.db ...` and `guard reserve state.json ...` both reserved and
+  returned a reservationId; a duplicate reserve under the same
+  sender+key was blocked; `guard settled state.json --reservation <id>`
+  settled; `guard release` on the settled reservation was refused;
+  re-reserve after settled stayed blocked. No stray `--sender` file.
+  `--help`/`--version` exit 0 (`stellar-settleback 0.3.2` at that commit).
+- Demo + evidence pages live 200; demo60 page contains the
+  reservePlan -> verifyBeforeSigning flow; release v0.3.2 tag pointed at
+  main head `5dedfe5`; CI green on main.
+- Still operator-run — NOT independent validation, NOT a customer pilot.
+  Gaps unchanged: customer pilot zero, no independent reviewer, no
+  physical multi-host production deployment, traction 0 stars / 0 forks.
+
 ## Audit re-run (v0.3.1 head, 24 Dec 2026)
 
 - When: 2026-12-24 ~06:09-06:12 WIB, full-detail audit ordered by owner

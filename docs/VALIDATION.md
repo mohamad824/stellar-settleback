@@ -16,7 +16,7 @@ use — one-VM multi-server simulation plus two-host network-namespace
 simulation on a single CI runner, neither separate physical hosts nor a
 production deployment; 1,000-scenario benchmark synthetic; traction
 0 stars, 0 forks;
-clean-clone reproduction 4/4 at e05ba40/v0.3.1 (24 Dec 2026) was operator-run by the owner, not
+clean-clone reproduction 4/4 at 5dedfe5/v0.3.2 (24 Dec 2026) was operator-run by the owner, not
 independent validation.
 
 ## One-command reproduction

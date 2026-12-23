@@ -26,7 +26,7 @@ const run = (cmd, args, env = {}) => execFileSync(cmd, args, { encoding: 'utf8',
 step('unit + regression tests (npm test)', () => {
   const out = run('npm', ['test', '--silent']);
   const m = out.match(/pass (\d+)/); const sk = out.match(/skipped (\d+)/);
-  return m ? `${m[1]} tests pass${sk && +sk[1] ? ` + ${sk[1]} skipped (Postgres integration, no SETTLEBACK_PG_URL)` : ''} (58-test suite)` : 'tests pass';
+  return m ? `${m[1]} tests pass${sk && +sk[1] ? ` + ${sk[1]} skipped (Postgres integration, no SETTLEBACK_PG_URL)` : ''} (${+m[1] + (sk ? +sk[1] : 0)}-test suite)` : 'tests pass';
 });
 step('synthetic benchmark 1,000 scenarios / 1,450 checks (bench/scenarios.mjs)', () => {
   const out = JSON.parse(run('node', ['bench/scenarios.mjs']));

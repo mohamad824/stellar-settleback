@@ -1,6 +1,6 @@
 {
   "name": "stellar-settleback",
-  "version": "0.3.2",
+  "version": "0.3.3",
   "description": "Autonomous payment recovery & reconciliation infrastructure for Stellar disbursement and agent-payment operators. Read-only diagnosis, unsigned recovery XDR, human approval. No custody, no keys, no execution.",
   "type": "module",
   "bin": {
