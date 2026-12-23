@@ -268,6 +268,15 @@ test('P0 guard: release() can never delete a settled record', () => {
   assert.equal(r.released, false);
   assert.equal(g.check(p).allowed, false); // still blocked forever
   assert.match(g.check(p).detail, /Already settled/);
+  // Lifecycle: an expired reserved lease stops blocking and is lazily
+  // released; a settled record never expires.
+  const p2 = { ...p, idempotencyKey: 'pay-lease' };
+  const lease = g.reserve(p2, 'alice', { ttlMs: -1 }); // already expired
+  assert.equal(lease.reserved, true);
+  assert.equal(g.getReservation(lease.reservationId).status, 'expired');
+  assert.equal(g.check(p2).allowed, true); // expired lease released, key free
+  assert.equal(g.reserve(p2, 'bob').reserved, true);
+  assert.equal(g.check(p).allowed, false); // settled still blocked
 });
 
 // P0 regression — reconciliation one-to-one

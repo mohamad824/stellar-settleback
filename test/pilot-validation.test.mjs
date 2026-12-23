@@ -24,6 +24,11 @@ test('pilot kit offline: real batch diagnosed, unsigned plan, honest label', asy
   assert.equal(r.gate.reservationsBound, true);
   assert.ok(r.gate.reservation.reservationIds.length >= 100);
   assert.equal(r.gate.ok, false);
+  // Lifecycle: gate failed offline -> this run's reservations released,
+  // nothing held, DRAFT does not lock the payouts.
+  assert.equal(r.gate.reservation.releasedOnGateFailure.length, r.gate.reservation.reservationIds.length);
+  assert.deepEqual(r.gate.reservation.heldReservationIds, []);
+  assert.match(md, /were released/);
   assert.equal(r.plan.signReady, false);
   assert.match(r.gate.label, /DRAFT — final gate NOT passed: DO NOT SIGN/);
   assert.match(md, /Final gate \(reservePlan → verifyBeforeSigning\)/);
@@ -67,14 +72,22 @@ test('pilot kit gate: reservePlan binds all payouts, fresh sequences pass', asyn
 });
 
 test('pilot kit gate: sequence moved after build -> stale, DRAFT', async () => {
-  const r = await runPilotKit({ fetchFn: mockHorizon({ sequenceAfterBuild: '1005' }),
-    guard: new DuplicateGuard(null) });
+  const guard = new DuplicateGuard(null);
+  const r = await runPilotKit({ fetchFn: mockHorizon({ sequenceAfterBuild: '1005' }), guard });
   assert.equal(r.gate.reservation.reserved, true);
   assert.equal(r.gate.sequences.fresh, false);
   assert.ok(r.gate.sequences.stale.length >= 1);
   assert.equal(r.gate.ok, false);
   assert.match(r.gate.warning, /DO NOT SIGN/);
   assert.match(receiptMarkdown(r), /DRAFT, DO NOT SIGN/);
+  // Lifecycle regression: gate failure released this run's reservations, so
+  // a rebuilt plan against fresh sequences can reserve the same case again
+  // instead of being locked out forever by the stale DRAFT.
+  assert.equal(r.gate.reservation.releasedOnGateFailure.length, r.gate.reservation.reservationIds.length);
+  assert.deepEqual(r.gate.reservation.heldReservationIds, []);
+  const rebuilt = await runPilotKit({ fetchFn: mockHorizon(), guard });
+  assert.equal(rebuilt.gate.reservation.reserved, true);
+  assert.equal(rebuilt.gate.ok, true, rebuilt.gate.warning);
 });
 
 test('pilot kit offline refuses a foreign hash (fixture scope stated)', async () => {

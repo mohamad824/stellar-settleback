@@ -20,6 +20,7 @@ Anything not listed here is not claimed.
 | Fresh scan: 12,000 mainnet tx / ~3 min, 4,686 failed (39.05%), payout classes itemized | `evidence/scan-2026-12-23.json` + `evidence/README.md` (bot-slippage scope stated honestly) |
 | Retry storm case: same 40 XLM op_underfunded payment 31× in ~3 min | source `GC735RCO…`, e.g. tx `a198a353…`; `evidence/README.md` |
 | Flowchart implemented as state machine, all branches tested | `src/flow.mjs runFlow`; 4 flow tests (failed, uncertain+fee-bump, uncertain→escalate, success) |
+| Reservation lifecycle: failed final gate releases that run's reservations (DRAFT never locks the payout); reservations are leases (default 24h TTL, expired reserved stops blocking); settled records never expire and can never be released | `releasePlanReservations`, `reservationExpired` in `src/engines/guard.mjs`; pilot-kit gate-failure + lease regression tests |
 | 57 automated tests + 1 Postgres integration test pass in CI; CI on every push. Independent reviewer reproduction has not happened yet — tests/CI passing is not independent validation | `npm test`; `.github/workflows/ci.yml` |
 | No custody, no keys, no submission anywhere in code | grep: no `sign(`, no secret keys, Horizon GET only |
 | No independent validation / no customer pilot / no traction | stated once in README + demo + BUIDL draft; evidence is mainnet pain data, not users; outreach skipped by owner — answered with self-serve mechanisms instead (below), which do not change the zero |
