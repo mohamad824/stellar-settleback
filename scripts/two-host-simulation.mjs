@@ -33,7 +33,7 @@
 // PostgreSQL runs as uid 65534 (nobody) because it refuses root), and PostgreSQL
 // binaries: SETTLEBACK_PG_BIN=/path/to/pg/bin node scripts/two-host-simulation.mjs
 import { spawn, execFileSync } from 'node:child_process';
-import { mkdtempSync, writeFileSync, readFileSync, existsSync, rmSync, chmodSync } from 'node:fs';
+import { mkdtempSync, writeFileSync, appendFileSync, readFileSync, existsSync, rmSync, chmodSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -136,6 +136,8 @@ async function main() {
     // PostgreSQL primary + streaming standby (uid 65534 (nobody)).
     asPg(`${pgBin}/initdb -D ${dir}/pg1 -U postgres --auth=trust -E UTF8 >/dev/null`);
     const conf = port => `port=${port}\nlisten_addresses='*'\nwal_level=replica\nmax_wal_senders=4\nhot_standby=on\nunix_socket_directories='${dir}'\n`;
+    appendFileSync(`${dir}/pg1/pg_hba.conf`,
+      'host all all 10.77.0.0/24 trust\nhost replication all 10.77.0.0/24 trust\n');
     writeFileSync(`${dir}/pg1/postgresql.auto.conf`, conf(5541)); chmodSync(`${dir}/pg1/postgresql.auto.conf`, 0o666);
     asPg(`${pgBin}/pg_ctl -D ${dir}/pg1 -l ${dir}/pg1.log -w start >/dev/null`);
     // Embedded PG ships no pg_basebackup/psql: online backup via SQL.
