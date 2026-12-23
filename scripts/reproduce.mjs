@@ -35,7 +35,11 @@ step('pilot kit offline end-to-end (recorded mainnet batch)', () => {
   if (!out.includes('NOT a customer pilot')) throw new Error('honest label missing from receipt');
   const receipt = JSON.parse(readFileSync('/tmp/settleback-pilot-out/receipt.json', 'utf8'));
   if (!receipt.plan.steps.length || receipt.plan.steps.some(s => s.signed)) throw new Error('plan missing or signed');
-  return `${receipt.diagnosis.operationCount} ops diagnosed, ${receipt.plan.steps.length} unsigned recovery steps, receipt written`;
+  // Offline XDR must be DRAFT: final gate ran (reservations bound) but
+  // current sequences/state cannot be fetched offline.
+  if (!receipt.gate || receipt.gate.ok !== false || !/DRAFT/.test(receipt.gate.label) ||
+      receipt.gate.reservationsBound !== true) throw new Error('pilot final-gate verdict missing or dishonest offline');
+  return `${receipt.diagnosis.operationCount} ops diagnosed, ${receipt.plan.steps.length} unsigned recovery steps, final gate: DRAFT offline (reservations bound), receipt written`;
 });
 step('evidence inventory present', () => {
   const files = ['evidence/README.md', 'evidence/case-batch100-report.md', 'evidence/benchmark-2026-12-23.md',

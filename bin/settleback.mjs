@@ -69,12 +69,14 @@ try {
     // Self-serve pilot kit: public mainnet case (or --hash/--csv/--account), receipt out.
     // Operator-run mechanism — NOT a customer pilot, NOT traction.
     const { runPilotKit, receiptMarkdown } = await import('../scripts/pilot-kit.mjs');
-    const receipt = await runPilotKit({ hash: flag('--hash') || undefined,
-      csvText: flag('--csv') ? readFileSync(flag('--csv'), 'utf8') : undefined,
-      account: flag('--account'), offline: argv.includes('--offline') });
     const outDir = flag('--out') || 'pilot-out';
     const { mkdirSync } = await import('node:fs');
     mkdirSync(outDir, { recursive: true });
+    const receipt = await runPilotKit({ hash: flag('--hash') || undefined,
+      csvText: flag('--csv') ? readFileSync(flag('--csv'), 'utf8') : undefined,
+      account: flag('--account'), offline: argv.includes('--offline'),
+      guardPath: flag('--guard') || `${outDir}/guard-state.json`,
+      confirmSimilar: argv.includes('--confirm-similar'), confirmedBy: flag('--confirmed-by') || null });
     writeFileSync(`${outDir}/receipt.json`, JSON.stringify(receipt, null, 2));
     writeFileSync(`${outDir}/receipt.md`, receiptMarkdown(receipt));
     console.log(receiptMarkdown(receipt));

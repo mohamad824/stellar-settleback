@@ -58,5 +58,18 @@
     "pathPaymentStrictSendSrcNoTrust": 1,
     "pathPaymentStrictSendTooFewOffers": 4,
     "claimClaimableBalanceNoTrust": 3
+  },
+  "payoutFiltered": {
+    "definition": "payment/path-payment/create-account raw codes only; classes op_underfunded/op_no_destination/op_no_trust/op_line_full/op_not_authorized; trading-offer, claimable, trustline, contract and slippage excluded",
+    "byClass": {
+      "op_underfunded": 187,
+      "op_no_destination": 46,
+      "op_no_trust": 4,
+      "op_line_full": 14,
+      "op_not_authorized": 12
+    },
+    "total": 263,
+    "tradingOfferUnderfundedExcluded": 250,
+    "correction": "23 Dec 2026: earlier surfaces quoted unfiltered op_underfunded 437 / op_no_trust 7 / op_line_full 16 as payout-relevant; 250 of the 437 were manageSellOffer/manageBuyOffer underfunded (trading). Filtered numbers replace them."
   }
 }
