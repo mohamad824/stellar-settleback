@@ -1,7 +1,10 @@
-// Engine 5 — Payout Reconciler. Design rule: matching is ONE-TO-ONE — each
+// Engine 5 — Payout Reconciler. Design rules: matching is ONE-TO-ONE — each
 // ledger payment / claimable / failed attempt is consumed by at most one
-// expected row. Identical rows beyond the evidence are duplicate, never
-// settled (23 Dec 2026 review).
+// expected row; identical rows beyond the evidence are duplicate, never
+// settled. Sender is part of identity whenever both sides carry it (another
+// sender's payment never settles our row), and matching runs in two phases —
+// every exact-memo pair first, memo-mismatch only from leftovers — so row
+// order cannot steal a payment (23 Dec 2026 reviews).
 export function parseCsv(text) {
   const [head, ...lines] = text.trim().split(/\r?\n/);
   const cols = head.split(',').map(s => s.trim());
@@ -12,37 +15,89 @@ export function parseCsv(text) {
 }
 export function reconcile(expected, onchain, claimables = [], { scanWindow = null } = {}) {
   const key = (d, a, amt) => `${d}|${a === 'native' ? 'XLM' : a}|${Number(amt).toFixed(7)}`;
+  const senderOf = r => r?.sender ?? r?.source ?? r?.from ?? null;
+  const senderCompat = (a, b) => !a || !b || a === b;
+  const memoOf = r => r?.memo ?? '';
   const settledPool = new Map(), failedPool = new Map(), claimPool = new Map();
   const push = (pool, k, v) => { if (!pool.has(k)) pool.set(k, []); pool.get(k).push(v); };
   for (const p of onchain) push(p.successful ? settledPool : failedPool, key(p.destination, p.asset, p.amount), p);
   for (const c of claimables) push(claimPool, key(c.destination, c.asset, c.amount), c);
-  const expectedCount = new Map(), settledCount = new Map(), settledHashes = new Map(), seen = new Map();
-  for (const e of expected) { const k = key(e.destination, e.asset, e.amount); expectedCount.set(k, (expectedCount.get(k) || 0) + 1); }
-  for (const [k, v] of settledPool) { settledCount.set(k, v.length); settledHashes.set(k, v.map(s => s.hash)); }
-  const rows = expected.map(e => {
-    const k = key(e.destination, e.asset, e.amount);
-    const nth = (seen.get(k) || 0) + 1; seen.set(k, nth);
-    const settled = settledPool.get(k) || [];
-    if (settled.length) {
-      let idx = e.memo ? settled.findIndex(s => s.memo === e.memo) : 0;
-      if (idx < 0) idx = 0;
-      const [match] = settled.splice(idx, 1);
-      const excess = (settledCount.get(k) || 0) - (expectedCount.get(k) || 0);
-      if (excess > 0 && nth === expectedCount.get(k))
-        return { ...e, status: 'duplicate', hash: match.hash, detail: `${settledCount.get(k)} successful on-chain payments match ${expectedCount.get(k)} expected row(s) — ${excess} excess payment(s), possible double-pay; hashes: ${settledHashes.get(k).join(', ')}` };
-      const memoBad = e.memo && match.memo !== e.memo;
-      return { ...e, status: memoBad ? 'settled_memo_mismatch' : 'settled', hash: match.hash,
-        detail: memoBad ? `Paid, but memo "${match.memo ?? ''}" != expected "${e.memo}" — destination may not credit.` : 'Matched exactly one successful payment (consumed one-to-one).' };
+  // Sender-aware counts: a payment from another sender neither settles our
+  // row nor counts as excess/duplicate evidence against it. Sender is only
+  // compared when both sides carry it.
+  const settledAll = onchain.filter(p => p.successful);
+  // Per-key sender tallies keep compat counting O(1) per row at batch scale.
+  const tally = list => { const m = new Map();
+    for (const r of list) { const k = key(r.destination, r.asset, r.amount);
+      const t = m.get(k) ?? { total: 0, noSender: 0, bySender: new Map() };
+      t.total++; const snd = senderOf(r);
+      if (snd) t.bySender.set(snd, (t.bySender.get(snd) || 0) + 1); else t.noSender++;
+      m.set(k, t); }
+    return m; };
+  const settledTally = tally(settledAll), expectedTally = tally(expected);
+  const compatCount = (t, e) => { if (!t) return 0; const snd = senderOf(e);
+    return snd ? (t.bySender.get(snd) || 0) + t.noSender : t.total; };
+  const compatSettledCount = e => compatCount(settledTally.get(key(e.destination, e.asset, e.amount)), e);
+  const compatExpectedCount = e => compatCount(expectedTally.get(key(e.destination, e.asset, e.amount)), e);
+  const nthCompat = []; { const prev = new Map();
+    for (const e of expected) { const k = key(e.destination, e.asset, e.amount);
+      const t = prev.get(k) ?? { total: 0, noSender: 0, bySender: new Map() };
+      nthCompat.push(compatCount(t, e) + 1);
+      t.total++; const snd = senderOf(e);
+      if (snd) t.bySender.set(snd, (t.bySender.get(snd) || 0) + 1); else t.noSender++;
+      prev.set(k, t); } }
+  const rows = new Array(expected.length).fill(null);
+  const take = (pool, e, pred) => {
+    const arr = pool.get(key(e.destination, e.asset, e.amount)) || [];
+    const idx = arr.findIndex(v => senderCompat(senderOf(v) ?? v.sponsor ?? null, senderOf(e)) && pred(v));
+    return idx < 0 ? null : arr.splice(idx, 1)[0];
+  };
+  const settleRow = (i, match, memoBad) => {
+    const e = expected[i];
+    const excess = compatSettledCount(e) - compatExpectedCount(e);
+    if (excess > 0 && nthCompat[i] === compatExpectedCount(e)) {
+      const hashes = settledAll.filter(p => key(p.destination, p.asset, p.amount) === key(e.destination, e.asset, e.amount) &&
+        senderCompat(senderOf(p), senderOf(e))).map(p => p.hash);
+      rows[i] = { ...e, status: 'duplicate', hash: match.hash,
+        detail: `${compatSettledCount(e)} successful on-chain payments match ${compatExpectedCount(e)} expected row(s) — ${excess} excess payment(s), possible double-pay; hashes: ${hashes.join(', ')}` };
+      return;
     }
-    const parked = claimPool.get(k) || [];
-    if (parked.length) { const [c] = parked.splice(0, 1);
-      return { ...e, status: 'stranded_claimable', detail: `Not paid directly; unclaimed claimable balance parked for recipient: ${c.id}` }; }
-    const failed = failedPool.get(k) || [];
-    if (failed.length) { const [f] = failed.splice(0, 1);
-      return { ...e, status: 'failed', hash: f.hash, detail: `Failed attempt ${f.hash}; run diagnose + plan on it.` }; }
-    if ((settledCount.get(k) || 0) > 0)
-      return { ...e, status: 'duplicate', detail: `Identical expected row #${nth}: the ${settledCount.get(k)} successful payment(s) for this destination/asset/amount were already consumed one-to-one by earlier identical row(s). No separate ledger payment exists for this row — duplicate entry or unpaid; operator must verify before any re-issue (Duplicate Guard will block an identical re-send).` };
-    return { ...e, status: 'missing', unknown: true,
+    rows[i] = { ...e, status: memoBad ? 'settled_memo_mismatch' : 'settled', hash: match.hash,
+      detail: memoBad ? `Paid, but memo "${memoOf(match)}" != expected "${memoOf(e)}" — destination may not credit.`
+        : 'Matched exactly one successful payment (consumed one-to-one).' };
+  };
+  // Phase 1: exact-memo matches for ALL rows first, so row order can never
+  // let a memo-mismatch row steal another row's exact payment.
+  expected.forEach((e, i) => {
+    const match = take(settledPool, e, p => memoOf(p) === memoOf(e));
+    if (match) settleRow(i, match, false);
+  });
+  // Phase 2: remaining rows may consume a leftover payment as memo mismatch
+  // (or settled when no memo was expected and the payment merely carries one).
+  expected.forEach((e, i) => {
+    if (rows[i]) return;
+    const match = take(settledPool, e, () => true);
+    if (match) settleRow(i, match, !!memoOf(e) && memoOf(match) !== memoOf(e));
+  });
+  expected.forEach((e, i) => {
+    if (rows[i]) return;
+    const parked = take(claimPool, e, () => true);
+    if (parked) { rows[i] = { ...e, status: 'stranded_claimable',
+      detail: `Not paid directly; unclaimed claimable balance parked for recipient: ${parked.id}` }; return; }
+    const failed = take(failedPool, e, () => true);
+    if (failed) { rows[i] = { ...e, status: 'failed', hash: failed.hash,
+      detail: `Failed attempt ${failed.hash}; run diagnose + plan on it.` }; return; }
+    // Duplicate only when a consumed payment could have been THIS row's
+    // (same memo, or no memo expected). If every settled payment carries a
+    // different memo, this row is simply unpaid/unknown — missing, not dup.
+    const dupEvidence = settledAll.some(p => key(p.destination, p.asset, p.amount) === key(e.destination, e.asset, e.amount) &&
+      senderCompat(senderOf(p), senderOf(e)) && (memoOf(e) === '' || memoOf(p) === memoOf(e)));
+    if (dupEvidence) {
+      rows[i] = { ...e, status: 'duplicate',
+        detail: `Identical expected row #${nthCompat[i]}: the ${compatSettledCount(e)} successful payment(s) for this destination/asset/amount were already consumed one-to-one by earlier identical row(s). No separate ledger payment exists for this row — duplicate entry or unpaid; operator must verify before any re-issue (Duplicate Guard will block an identical re-send).` };
+      return;
+    }
+    rows[i] = { ...e, status: 'missing', unknown: true,
       detail: scanWindow ? `No record matches inside the scanned ledger window (${scanWindow}). Unknown outside it — not proven settled or failed; widen the scan before re-issuing.`
         : 'No successful, failed, or claimable record matches. Never attempted, or outside the scanned window — unknown, not proven settled or failed.' };
   });

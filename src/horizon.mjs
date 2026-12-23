@@ -18,7 +18,7 @@ export async function sequencesFor(accounts, fetchFn = fetch) {
 }
 // Account-state snapshot for the simulator, incl. trustline authorization.
 export async function fetchAccountStates(accounts, fetchFn = fetch) {
-  const out = {};
+  const out = {}, issuerFlags = {};
   for (const a of [...new Set(accounts)]) {
     const j = await fetchAccount(a, fetchFn);
     if (!j) { out[a] = { exists: false, xlm: 0, balances: {}, trustlines: {} }; continue; }
@@ -29,7 +29,17 @@ export async function fetchAccountStates(accounts, fetchFn = fetch) {
         balances[k] = Number(b.balance);
         trustlines[k] = { limit: Number(b.limit), balance: Number(b.balance), authorized: b.is_authorized !== false }; }
     }
-    out[a] = { exists: true, xlm, balances, trustlines, subentryCount: j.subentry_count };
+    // Issuer AUTH_REQUIRED flags, so the simulator knows a brand-new
+    // trustline for such an asset is not authorized until the issuer acts.
+    const assetAuthRequired = {};
+    for (const b of j.balances) if (b.asset_type !== 'native') {
+      if (!(b.asset_issuer in issuerFlags)) {
+        const ij = await fetchAccount(b.asset_issuer, fetchFn);
+        issuerFlags[b.asset_issuer] = ij?.flags?.auth_required === true;
+      }
+      assetAuthRequired[`${b.asset_code}:${b.asset_issuer}`] = issuerFlags[b.asset_issuer];
+    }
+    out[a] = { exists: true, xlm, balances, trustlines, assetAuthRequired, subentryCount: j.subentry_count };
   }
   return out;
 }

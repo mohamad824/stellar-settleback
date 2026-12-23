@@ -4,7 +4,7 @@ import { readFileSync, mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os'; import { join } from 'node:path';
 import * as S from '@stellar/stellar-sdk';
 import { diagnoseTx, recoveryPlan, reconcile, parseCsv, classifyClaimable, classify } from '../src/index.mjs';
-import { classifyTxStatus, detectRetryStorms, DuplicateGuard, payoutDigest, payoutKey, guardPlan, simulatePlan, validatePlanSequences, verifyBeforeSigning } from '../src/index.mjs';
+import { classifyTxStatus, detectRetryStorms, DuplicateGuard, payoutDigest, payoutKey, guardPlan, reservePlan, simulatePlan, validatePlanSequences, verifyBeforeSigning } from '../src/index.mjs';
 import { runFlow, buildFeeBumpXdr, feeBumpQuote } from '../src/index.mjs';
 
 const fx = JSON.parse(readFileSync(new URL('./fixtures/mainnet-cases.json', import.meta.url)));
@@ -99,13 +99,19 @@ test('duplicate guard: reserve blocks second, settled blocks forever, digest sta
   const g2 = new DuplicateGuard(join(dir, 'guard.json')); // persists across restarts
   assert.equal(g2.check(p).allowed, false);
 });
-test('duplicate guard: guardPlan blocks already-settled reissue', () => {
+test('duplicate guard: guardPlan on-chain similarity warns, same key blocks', () => {
   const d = diagnoseTx(fx.batch100);
   const plan = recoveryPlan(d, { sequences: seq(d.source) });
   const one = plan.steps.at(-1).payments[0];
+  // Attribute match without a shared idempotency key: WARN + confirmation,
+  // not a hard block (audit round 2 — recurring payouts must not deadlock).
   const v = guardPlan(plan, [{ ...one }], null);
-  assert.equal(v.clear, false);
-  assert.ok(v.verdicts.some(x => x.verdict === 'BLOCK_already_settled_on_chain'));
+  assert.equal(v.clear, false); assert.equal(v.needsConfirmation, true); assert.equal(v.blocked, false);
+  assert.ok(v.verdicts.some(x => x.verdict === 'WARN_onchain_similar_no_idempotency_key'));
+  // Same sender + same idempotency key on-chain: hard block.
+  const keyed = { sender: 'GS', steps: [{ signer: 'GS', payments: [{ ...one, idempotencyKey: 'k-1' }] }] };
+  const vb = guardPlan(keyed, [{ ...one, sender: 'GS', idempotencyKey: 'k-1' }], null);
+  assert.equal(vb.verdicts[0].verdict, 'BLOCK_already_settled_on_chain');
 });
 
 // Engine 5 — Payout Reconciler
@@ -520,4 +526,174 @@ test('P1 guard: stale lock from crashed process is recovered, live lock is respe
   assert.equal(existsSync(file + '.lock'), true); // still held, not stolen
   child.kill('SIGKILL');
   await new Promise(r => child.on('exit', r));
+});
+
+// Audit round 2 (23 Dec 2026) — five gaps, one regression family each.
+const gatePlan = (payments) => ({ memo: 'salary', sender: 'GS', steps: [
+  { step: 1, action: 'sender_reissues_payments', signer: 'GS', xdr: 'unsigned', sequenceUsed: '10', payments }] });
+const gateStates = { GS: { exists: true, xlm: 100, balances: {}, trustlines: {}, subentryCount: 0 },
+  GD: { exists: true, xlm: 5, balances: {}, trustlines: {}, subentryCount: 0 } };
+const gateOpts = (guard, extra = {}) => ({ currentSequences: { GS: '10' }, states: gateStates, guard, ...extra });
+
+test('audit2 P0 verifyBeforeSigning binds reservations: unreserved plan never signs', () => {
+  const pay = { destination: 'GD', asset: 'XLM', amount: '5', memo: 'salary', idempotencyKey: 'k1' };
+  const plan = gatePlan([pay]);
+  const g = new DuplicateGuard(null);
+  // Check-only gate (old behavior) would pass here; bound gate refuses.
+  const unreserved = verifyBeforeSigning(plan, gateOpts(g));
+  assert.equal(unreserved.ok, false); assert.equal(unreserved.reservations.bound, false);
+  assert.match(unreserved.warning, /not reserved/);
+  // reserve() -> verify with reservationId -> sign -> markSettled(id).
+  const r = reservePlan(plan, g, 'alice');
+  assert.equal(r.reserved, true); assert.equal(r.reservationIds.length, 1);
+  assert.equal(verifyBeforeSigning(plan, gateOpts(g, { reservationIds: r.reservationIds })).ok, true);
+  // A second operator cannot reserve the same keyed payout, nor pass the gate.
+  assert.equal(reservePlan(plan, g, 'bob').reserved, false);
+  assert.equal(verifyBeforeSigning(plan, gateOpts(g)).ok, false);
+  // Wrong / unknown reservationId does not bind.
+  assert.equal(verifyBeforeSigning(plan, gateOpts(g, { reservationIds: ['nope'] })).ok, false);
+  // After settlement the same reservation no longer authorizes signing.
+  g.markSettled(r.reservationIds[0], 'tx1');
+  const after = verifyBeforeSigning(plan, gateOpts(g, { reservationIds: r.reservationIds }));
+  assert.equal(after.ok, false); assert.equal(after.reservations.bound, false);
+});
+
+test('audit2 P0 verifyBeforeSigning: blocked step without XDR fails, pure operator top-up does not', () => {
+  const pay = { destination: 'GD', asset: 'XLM', amount: '5', memo: 'salary', idempotencyKey: 'k2' };
+  const g = new DuplicateGuard(null);
+  const plan = gatePlan([pay]);
+  plan.steps.unshift({ step: 0, action: 'operator_tops_up_sender_before_retry', signer: 'GS', xdr: null });
+  const r = reservePlan(plan, g, 'alice');
+  assert.equal(verifyBeforeSigning(plan, gateOpts(g, { reservationIds: r.reservationIds })).ok, true);
+  plan.steps.push({ step: 2, action: 'recipient_adds_trustline', signer: 'GD', xdr: null,
+    blocked: 'Sequence for signer GD unavailable; fetch it before building XDR.' });
+  const v = verifyBeforeSigning(plan, gateOpts(g, { reservationIds: r.reservationIds }));
+  assert.equal(v.ok, false); assert.equal(v.blockedSteps.length, 1);
+  assert.equal(v.simulation.results.at(-1).predicted, 'blocked_no_xdr');
+  assert.match(v.warning, /blocked step/);
+});
+
+test('audit2 P0 WARN without key: recorded operator confirmation lets legitimate repeat pass', () => {
+  const pay = { destination: 'GD', asset: 'XLM', amount: '5', memo: 'salary' }; // no idempotency key
+  const plan = gatePlan([pay]);
+  const g = new DuplicateGuard(null);
+  const prior = g.reserve({ ...pay, sender: 'GS' }, 'alice');
+  g.markSettled(prior.reservationId, 'tx-prior'); // last period, same attributes
+  // Unconfirmed: reservation refused, nothing held.
+  assert.equal(reservePlan(plan, g, 'alice').reserved, false);
+  // Explicit confirmation, recorded on the reservation, then gate passes.
+  const r = reservePlan(plan, g, 'alice', { confirmSimilar: true, confirmedBy: 'alice-ops' });
+  assert.equal(r.reserved, true);
+  assert.equal(g.getReservation(r.reservationIds[0]).confirmedBy, 'alice-ops');
+  assert.ok(g.getReservation(r.reservationIds[0]).confirmedAt);
+  assert.equal(verifyBeforeSigning(plan, gateOpts(g, { reservationIds: r.reservationIds })).ok, true);
+  // On-chain similarity WARN: per-payout confirmation at the gate, recorded.
+  const keyed = gatePlan([{ ...pay, idempotencyKey: 'k3' }]);
+  const g2 = new DuplicateGuard(null);
+  const r2 = reservePlan(keyed, g2, 'alice');
+  const onchain = [{ ...pay, sender: 'GS' }]; // settled look-alike, no key recorded
+  const held = verifyBeforeSigning(keyed, gateOpts(g2, { reservationIds: r2.reservationIds, onchainSettled: onchain }));
+  assert.equal(held.ok, false); assert.equal(held.guard.needsConfirmation, true);
+  const confirmed = verifyBeforeSigning(keyed, gateOpts(g2, { reservationIds: r2.reservationIds, onchainSettled: onchain,
+    confirmations: [{ ...pay, sender: 'GS', confirmedBy: 'bob-ops' }] }));
+  assert.equal(confirmed.ok, true);
+  assert.equal(confirmed.confirmations[0].confirmedBy, 'bob-ops');
+});
+
+test('audit2 P0 analyzeBatch: missing rows verify-first, intra-batch duplicates held from re-issue', () => {
+  const rows = [
+    { id: 'a', destination: 'GD1', asset: 'XLM', amount: '10', memo: 'm1' },
+    { id: 'a2', destination: 'GD1', asset: 'XLM', amount: '10', memo: 'm1' },
+    { id: 'b', destination: 'GD2', asset: 'XLM', amount: '20', memo: 'm2' },
+    { id: 'b2', destination: 'GD2', asset: 'XLM', amount: '20', memo: 'm2' },
+  ];
+  const onchain = [{ destination: 'GD2', asset: 'XLM', amount: '20', memo: 'm2', hash: 'hf', successful: false }];
+  const r = analyzeBatch(rows, onchain, [], []);
+  const group = name => r.recovery.planGroups.find(g => g.action === name)?.ids || [];
+  assert.deepEqual(r.rows.map(x => x.status), ['missing', 'missing', 'failed', 'missing']);
+  assert.deepEqual(group('widen_scan_verify_before_reissue'), ['a']); // unknown: never re-issue
+  assert.deepEqual(group('operator_decide_intra_batch_duplicate'), ['a2', 'b2']);
+  assert.deepEqual(group('reissue_payment'), ['b']); // only the proven-failed first row
+  assert.equal(r.recovery.verifyFirst, 1); assert.equal(r.recovery.heldIntraDuplicates, 2);
+  assert.equal(r.rows[0].rootCause, 'unknown_not_proven_settled_or_failed');
+});
+
+test('audit2 P1 reconcile: sender identity and two-phase memo matching', () => {
+  const row = (id, memo, sender = 'GS') => ({ id, sender, destination: 'GA', asset: 'XLM', amount: '10', memo });
+  // Another sender's payment never settles our row.
+  let r = reconcile([row('a', 'pay')],
+    [{ sender: 'GOTHER', destination: 'GA', asset: 'XLM', amount: '10', memo: 'pay', successful: true, hash: 'h1' }]);
+  assert.equal(r.rows[0].status, 'missing'); assert.equal(r.rows[0].unknown, true);
+  r = reconcile([row('a', 'pay')],
+    [{ sender: 'GS', destination: 'GA', asset: 'XLM', amount: '10', memo: 'pay', successful: true, hash: 'h1' }]);
+  assert.equal(r.rows[0].status, 'settled');
+  // Memo steal: only INV-2 was paid; INV-1 row first must not consume it.
+  const paid = [{ sender: 'GS', destination: 'GA', asset: 'XLM', amount: '10', memo: 'INV-2', successful: true, hash: 'h2' }];
+  r = reconcile([row('a', 'INV-1'), row('b', 'INV-2')], paid);
+  assert.deepEqual(r.rows.map(x => [x.id, x.status]), [['a', 'missing'], ['b', 'settled']]);
+  assert.equal(r.rows[1].hash, 'h2');
+  // Row order does not change the outcome.
+  r = reconcile([row('b', 'INV-2'), row('a', 'INV-1')], paid);
+  assert.deepEqual(r.rows.map(x => [x.id, x.status]), [['b', 'settled'], ['a', 'missing']]);
+});
+
+test('audit2 P1 guardPlan on-chain: memo+sender identity, native normalized, warn not block', () => {
+  const pay = { destination: 'GD', asset: 'XLM', amount: '5', memo: 'salary' };
+  const plan = { sender: 'GS', steps: [{ signer: 'GS', payments: [pay] }] };
+  const verdict = (onchain, opts) => guardPlan(plan, onchain, null, opts).verdicts[0];
+  // native label normalized: look-alike detected as WARN (was invisible before).
+  assert.equal(verdict([{ ...pay, asset: 'native', sender: 'GS' }]).verdict, 'WARN_onchain_similar_no_idempotency_key');
+  // Different memo (next period) or different sender: a different payment, clear.
+  assert.equal(verdict([{ ...pay, memo: 'salary-2027-01', sender: 'GS' }]).verdict, 'clear');
+  assert.equal(verdict([{ ...pay, sender: 'GOTHER' }]).verdict, 'clear');
+  // Recorded confirmation clears the WARN.
+  const v = guardPlan(plan, [{ ...pay, sender: 'GS' }], null,
+    { confirmations: [{ ...pay, sender: 'GS', confirmedBy: 'ops' }] });
+  assert.equal(v.clear, true); assert.equal(v.verdicts[0].confirmed, true);
+  assert.equal(v.verdicts[0].confirmation.confirmedBy, 'ops');
+  // Same key hard-blocks even if the memo differs; different key is distinct.
+  const keyed = { sender: 'GS', steps: [{ signer: 'GS', payments: [{ ...pay, idempotencyKey: 'k9' }] }] };
+  assert.equal(guardPlan(keyed, [{ ...pay, memo: 'other', sender: 'GS', idempotencyKey: 'k9' }], null)
+    .verdicts[0].verdict, 'BLOCK_already_settled_on_chain');
+  assert.equal(guardPlan(keyed, [{ ...pay, sender: 'GS', idempotencyKey: 'k10' }], null)
+    .verdicts[0].verdict, 'clear');
+});
+
+test('audit2 P1 simulator: AUTH_REQUIRED trustline unauthorized; failed chunk spend rolls back', () => {
+  const asset = 'USDC:GI';
+  const plan = { steps: [
+    { step: 1, action: 'recipient_adds_trustline', signer: 'GR',
+      why: `GR must add a trustline for ${asset} before the payment can land.` },
+    { step: 2, action: 'sender_reissues_payments', signer: 'GS',
+      payments: [{ destination: 'GR', asset, amount: '10' }] }] };
+  const states = {
+    GS: { exists: true, xlm: 100, balances: { [asset]: 50 }, trustlines: { [asset]: { limit: 1000, balance: 50, authorized: true } }, subentryCount: 0 },
+    GR: { exists: true, xlm: 5, balances: {}, trustlines: {}, subentryCount: 0 },
+    assets: { [asset]: { authRequired: true } } };
+  const sim = simulatePlan(plan, states);
+  assert.equal(sim.results[0].predicted, 'success'); // changeTrust lands…
+  assert.match(sim.results[0].detail, /NOT authorized/);
+  assert.equal(sim.results[1].payments[0].predicted, 'op_not_authorized'); // …payment cannot
+  assert.equal(sim.safeToSign, false);
+  // Raising a limit never authorizes an existing unauthorized line.
+  const raise = { steps: [
+    { step: 1, action: 'recipient_raises_trustline_limit', signer: 'GR',
+      why: `GR must raise its limit on ${asset} before the payment can land.` },
+    plan.steps[1]] };
+  const states2 = JSON.parse(JSON.stringify(states)); delete states2.assets;
+  states2.GR.trustlines[asset] = { limit: 5, balance: 0, authorized: false };
+  assert.equal(simulatePlan(raise, states2).results[1].payments[0].predicted, 'op_not_authorized');
+  // Atomic rollback: chunk 1 fails (missing destination), so its passing
+  // 60 XLM payment must not reduce the balance chunk 2 is predicted against.
+  const chunks = { steps: [
+    { step: 1, action: 'sender_reissues_payments', signer: 'GS', payments: [
+      { destination: 'GD', asset: 'XLM', amount: '60' },
+      { destination: 'GMISSING', asset: 'XLM', amount: '1' }] },
+    { step: 2, action: 'sender_reissues_payments', signer: 'GS', payments: [
+      { destination: 'GD', asset: 'XLM', amount: '60' }] }] };
+  const sim2 = simulatePlan(chunks, {
+    GS: { exists: true, xlm: 61.5, balances: {}, trustlines: {}, subentryCount: 0 },
+    GD: { exists: true, xlm: 5, balances: {}, trustlines: {}, subentryCount: 0 } });
+  assert.equal(sim2.results[0].predicted, 'would_fail_atomically');
+  assert.equal(sim2.results[1].predicted, 'success'); // balance intact after rollback
 });
