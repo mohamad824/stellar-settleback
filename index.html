@@ -38,50 +38,68 @@ The independent recovery + reconciliation layer beside SDP, wallets, x402 facili
 <p class="sub">Pilot status, stated once: no external pilot yet. Pain evidence is real mainnet data (evidence/ in repo), not traction.</p>
 <script type="module">
 import { fetchTx, sequencesFor, fetchAccountStates, classifyTxStatus, diagnoseTx, recoveryPlan,
-  DuplicateGuard, guardPlan, simulatePlan, parseCsv, analyzeBatch, runFlow } from './src/index.mjs';
+  DuplicateGuard, guardPlan, reservePlan, verifyBeforeSigning, simulatePlan, parseCsv, analyzeBatch, runFlow } from './src/index.mjs';
 const $ = id => document.getElementById(id);
 const BATCH_HASH = '890a4c02557fc5dc57f16b18f132ae49d297154792a793d76ced785f1814efae';
 async function fullRun(hash) {
   const rec = await fetchTx(hash);
   const diag = diagnoseTx(rec);
   const accounts = [diag.source, ...diag.operations.map(o => o.destination).filter(Boolean)];
-  const [sequences, states] = await Promise.all([sequencesFor(accounts), fetchAccountStates(accounts)]);
+  const states = await fetchAccountStates(accounts);
+  const sequences = Object.fromEntries(Object.entries(states).filter(([, v]) => v.sequence).map(([k, v]) => [k, v.sequence]));
   const guard = new DuplicateGuard(null);
   const flow = runFlow({ hash, record: rec, sequences, states, guard, onchainSettled: [] });
-  return { rec, diag, flow, guard };
+  return { rec, diag, flow, guard, sequences, states };
 }
 $('run').onclick = async () => {
   const out = $('demoout'); out.textContent = 'Fetching real batch from Horizon and running six engines…';
   try {
-    const { rec, diag, flow, guard } = await fullRun(BATCH_HASH);
-    const plan = flow.plan;
-    // Duplicate Guard live proof: reserve first re-issue payment, re-check plan.
-    const firstPay = plan.steps.flatMap(s => s.payments || [])[0];
-    const reserved = firstPay ? guard.reserve({ ...firstPay, sender: diag.source, idempotencyKey: `recovery:${BATCH_HASH}:${firstPay.destination}` }, 'demo-operator') : null;
-    const recheck = guardPlan({ ...plan, sender: diag.source, idempotencyKey: `recovery:${BATCH_HASH}` }, [], guard);
-    out.textContent = [
+    const { rec, diag, flow, guard, sequences, states } = await fullRun(BATCH_HASH);
+    const plan = { ...flow.plan, sender: diag.source, idempotencyKey: `recovery:${BATCH_HASH}` };
+    // Full pre-signing gate, exactly as core requires: verify unreserved
+    // (must refuse) -> reservePlan binds EVERY payout -> verify bound.
+    const gateOpts = { currentSequences: sequences, states, guard, diag };
+    const unreserved = verifyBeforeSigning(plan, gateOpts);
+    const reserved = reservePlan(plan, guard, 'demo-operator');
+    const gate = verifyBeforeSigning(plan, { ...gateOpts, reservationIds: reserved.reservationIds });
+    const secondOperator = reservePlan(plan, guard, 'second-operator');
+    const lines = [
+      `▶ 100 payouts, nobody paid → diagnosis, unsigned recovery plan, double-pay guard, safe-to-sign verdict — in one click.`,
       `1 · Failure Detector: ${flow.detector.status} — ${flow.detector.detail}`,
       `2 · Root Cause Engine: ${diag.operationCount} ops decoded, ${diag.healthyCount} healthy, failures ${JSON.stringify(diag.failureClasses)}, memo "${diag.memo}". ${diag.findings.map(f => f.detail).join(' ')}`,
       `3 · Recovery Planner: ${plan.steps.length} unsigned steps — ` + plan.steps.map(s => `#${s.step} ${s.action} signer=${s.signer.slice(0,8)}… seq=${s.sequenceUsed ?? '-'} xdr=${s.xdr ? s.xdr.slice(0, 48) + '…' : 'none'}`).join(' | '),
-      `4 · Duplicate Guard: plan clear=${flow.guard.clear}; after reserving first re-issue payout (reservationId ${reserved?.reservationId?.slice(0,8)}…), re-check clear=${recheck.clear}, blocked=${recheck.verdicts.filter(v => v.verdict !== 'clear').length} (same sender + idempotency key can never be sent twice, any batch; without a key, similar payouts only warn for operator confirmation; settle/release address the unique reservationId only, never fingerprint lookup).`,
+      `4 · Duplicate Guard: reservePlan bound ${reserved.reservationIds.length} payout(s), each to its own reservationId (first ${reserved.reservationIds[0]?.slice(0,8)}…); a second operator reserving the same plan: reserved=${secondOperator.reserved} — same sender + idempotency key can never be sent twice, any batch; without a key, similar payouts only warn for operator confirmation; settle/release address the unique reservationId only, never fingerprint lookup.`,
       `5 · Payout Reconciler: see Mass mode below — same core reconcile(), one-to-one matching.`,
       `6 · Recovery Simulator: safeToSign=${flow.simulation?.safeToSign} — ` + (flow.simulation?.results.map(r => `#${r.step}:${r.predicted}`).join(' ') || 'not run'),
+      `Final gate · verifyBeforeSigning(): before reserving ok=${unreserved.ok} (${unreserved.warning}) → after binding every payout ok=${gate.ok}, reservations bound=${gate.reservations.bound} (${gate.reservations.payouts} payouts), blockedSteps=${gate.blockedSteps.length}. ${gate.warning}`,
       `Flow trace: ${flow.trace.map(t => t.node).join(' → ')}`,
       `Receipt: status=${flow.receipt.status} · ledger=${rec.ledger} · fee_charged=${rec.fee_charged} stroops`,
-    ].join('\n\n');
+    ];
+    out.textContent = '';
+    for (const line of lines) {           // staged reveal: benefit first, engines one by one
+      out.textContent += (out.textContent ? '\n\n' : '') + line;
+      await new Promise(r => setTimeout(r, 350));
+    }
   } catch (e) { out.textContent = 'error: ' + e.message; }
 };
 $('live').onclick = async () => {
   const h = $('hash').value.trim(), out = $('liveout');
   out.textContent = 'fetching Horizon, diagnosing, planning…';
   try {
-    const { diag, flow } = await fullRun(h);
+    const { diag, flow, guard, sequences, states } = await fullRun(h);
+    const plan = { ...flow.plan, sender: diag.source, idempotencyKey: `recovery:${h}` };
+    const gateOpts = { currentSequences: sequences, states, guard, diag };
+    const unreserved = verifyBeforeSigning(plan, gateOpts);
+    const reserved = reservePlan(plan, guard, 'demo-operator');
+    const gate = verifyBeforeSigning(plan, { ...gateOpts, reservationIds: reserved.reservationIds });
     out.textContent = [
       `verdict=${diag.verdict} ledger=${diag.ledger} ops=${diag.operationCount} healthy=${diag.healthyCount} failed=${diag.failedCount}`,
       `failureClasses=${JSON.stringify(diag.failureClasses)} memo=${diag.memo ?? '(none)'} source=${diag.source}`,
       ...diag.operations.filter(o => o.class !== 'success').slice(0, 10).map(o => `op#${o.index} ${o.type} ${o.amount ?? ''} ${o.asset ?? ''} -> ${o.destination ?? ''} : ${o.class} (${o.resultCode})`),
       `plan steps=${flow.plan.steps.length} guardClear=${flow.guard.clear} safeToSign=${flow.simulation?.safeToSign}`,
       ...flow.plan.steps.map(s => `step ${s.step} ${s.action} signer=${s.signer} seq=${s.sequenceUsed ?? '-'}\nunsigned XDR: ${s.xdr ?? ('none — ' + (s.blocked || 'operator action'))}`),
+      `verifyBeforeSigning: unreserved ok=${unreserved.ok} -> reserved ${reserved.reservationIds.length} payout(s) -> ok=${gate.ok} bound=${gate.reservations.bound} blockedSteps=${gate.blockedSteps.length}`,
+      gate.warning,
       `receipt=${flow.receipt.status}`,
     ].join('\n');
   } catch (e) {

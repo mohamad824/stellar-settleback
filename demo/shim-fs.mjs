@@ -5,3 +5,4 @@ export const writeFileSync = (f, data) => localStorage.setItem('sb:' + f, data);
 export const openSync = () => 0; export const closeSync = () => {};
 export const unlinkSync = f => localStorage.removeItem('sb:' + f);
 export const renameSync = (a, b) => { localStorage.setItem('sb:' + b, localStorage.getItem('sb:' + a)); localStorage.removeItem('sb:' + a); };
+export const statSync = () => ({ mtimeMs: Date.now() });
