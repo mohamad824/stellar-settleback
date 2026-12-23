@@ -1,5 +1,7 @@
-// Benchmark: 1,000 deterministic payment scenarios across guard identity,
-// reconciliation ambiguity, planner aggregation, simulator honesty.
+// Benchmark: 1,000 deterministic payment scenarios (400 guard + 300
+// reconcile + 150 planner + 150 simulator) carrying 1,450 checks in
+// total (reconcile and planner scenarios assert 2 checks each).
+// Scenarios and checks are different units and are reported separately.
 // Run: node bench/scenarios.mjs  -> evidence/benchmark-2026-12-23.{json,md}
 import { writeFileSync } from 'node:fs';
 import { DuplicateGuard, guardPlan, reconcile, recoveryPlan, simulatePlan } from '../src/index.mjs';
@@ -54,14 +56,16 @@ for (let i = 0; i < 150; i++) {
   const shouldPass = i % 3 !== 0 && xlm - 12 - 0.00001 >= 1.5;
   check('simulator', 'claimable success only when funded+known', (sim.results[0].predicted === 'success') === shouldPass);
 }
+const SCENARIOS = { guard: 400, reconcile: 300, planner: 150, simulator: 150 };
 const byFamily = {};
-for (const r of results) { byFamily[r.family] ??= { total: 0, pass: 0 }; byFamily[r.family].total++; if (r.ok) byFamily[r.family].pass++; }
-const total = results.length, pass = results.filter(r => r.ok).length;
-const out = { date: '2026-12-23', scenarios: total, pass, fail: total - pass, byFamily,
+for (const r of results) { byFamily[r.family] ??= { scenarios: SCENARIOS[r.family], checks: 0, pass: 0 }; byFamily[r.family].checks++; if (r.ok) byFamily[r.family].pass++; }
+const checks = results.length, pass = results.filter(r => r.ok).length;
+const scenarios = Object.values(SCENARIOS).reduce((a, b) => a + b, 0);
+const out = { date: '2026-12-23', scenarios, checks, pass, fail: checks - pass, byFamily,
   failures: results.filter(r => !r.ok).slice(0, 20),
   note: 'Deterministic seeded synthetic scenarios against core engines; not mainnet traction. Published as-is including failures.' };
 writeFileSync(new URL('../evidence/benchmark-2026-12-23.json', import.meta.url), JSON.stringify(out, null, 2));
 writeFileSync(new URL('../evidence/benchmark-2026-12-23.md', import.meta.url),
-  `# SettleBack scenario benchmark — 23 Dec 2026\n\n${pass}/${total} checks passed across guard identity, reconciliation ambiguity, planner aggregation/intra-plan, simulator honesty. Deterministic seeded synthetic scenarios (seed 20261223), run \`node bench/scenarios.mjs\`. Not traction; failures published as-is.\n\n` +
-  Object.entries(byFamily).map(([f, v]) => `- ${f}: ${v.pass}/${v.total}`).join('\n') + '\n');
+  `# SettleBack scenario benchmark — 23 Dec 2026\n\n${scenarios} scenarios, ${pass}/${checks} checks passed (reconcile and planner scenarios assert 2 checks each; scenarios and checks are different units) across guard identity, reconciliation ambiguity, planner aggregation/intra-plan, simulator honesty. Deterministic seeded synthetic scenarios (seed 20261223), run \`node bench/scenarios.mjs\`. Not traction; failures published as-is.\n\n` +
+  Object.entries(byFamily).map(([f, v]) => `- ${f}: ${v.scenarios} scenarios, ${v.pass}/${v.checks} checks`).join('\n') + '\n');
 console.log(JSON.stringify(out, null, 2));

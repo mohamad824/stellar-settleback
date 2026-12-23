@@ -1,23 +1,28 @@
 {
   "date": "2026-12-23",
-  "scenarios": 1450,
+  "scenarios": 1000,
+  "checks": 1450,
   "pass": 1450,
   "fail": 0,
   "byFamily": {
     "guard": {
-      "total": 400,
+      "scenarios": 400,
+      "checks": 400,
       "pass": 400
     },
     "reconcile": {
-      "total": 600,
+      "scenarios": 300,
+      "checks": 600,
       "pass": 600
     },
     "planner": {
-      "total": 300,
+      "scenarios": 150,
+      "checks": 300,
       "pass": 300
     },
     "simulator": {
-      "total": 150,
+      "scenarios": 150,
+      "checks": 150,
       "pass": 150
     }
   },

@@ -1,5 +1,2 @@
 node_modules/
 pilot-out/
-data/daily-scan.json
-data/daily-scan-history.json
-docs/daily-scan.md

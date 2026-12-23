@@ -10,15 +10,20 @@ validation exist yet. Everything below is operator-run mechanism and reproducibl
 evidence — not traction, not pilot users, not a third-party audit. The benchmark is
 synthetic; the testnet proof shows the non-custodial flow only. Tests and CI pass, but independent reviewer reproduction has not happened yet. The daily scan has exactly one successful workflow result so far; multi-day consistency is not yet proven.
 Known gaps (23 Dec 2026): no independent reviewer; customer pilot zero (highest-impact
-gap); no live multi-host production use — one-VM simulation (several processes +
-partition), not physical servers; 1,000-scenario benchmark synthetic; traction
+gap); no live multi-host production use — one-VM multi-server simulation plus
+two-host network-namespace simulation on a single CI runner, neither separate
+physical hosts nor a production deployment; 1,000-scenario benchmark synthetic; traction
 0 stars, 0 forks; clean-clone reproduction 4/4 was operator-run by the owner,
 not independent validation.</p>
 <h2>Reproduce everything in one command</h2>
 <pre><code>git clone https://github.com/mohamad824/stellar-settleback
 cd stellar-settleback &amp;&amp; npm ci
-npm run reproduce            # offline: tests, benchmark, pilot kit, evidence inventory
+npm run reproduce            # offline: tests, benchmark, pilot kit, evidence inventory (presence only)
 npm run reproduce -- --full  # + real PostgreSQL, multi-server sim, testnet proof</code></pre>
+<p>Scope: the inventory step checks that published evidence files exist
+(including clean-clone, external benchmark, two-host simulation); it does
+not re-run the external benchmark (live Horizon) or the two-host netns
+simulation (root/CI). Reproduction is not validation.</p>
 <h2>Self-serve pilot kit</h2>
 <pre><code>npm run pilot   # public mainnet batch case → diagnosis, reservePlan + verifyBeforeSigning final gate, receipt (XDR is DRAFT — DO NOT SIGN unless the gate passes)
 node scripts/pilot-kit.mjs --csv my.csv --account G...   # your own batch, read-only</code></pre>
@@ -26,7 +31,11 @@ node scripts/pilot-kit.mjs --csv my.csv --account G...   # your own batch, read-
 <ul>
 <li><a href="https://github.com/mohamad824/stellar-settleback/blob/main/CLAIMS.md">CLAIMS.md</a> — every claim mapped to code/test/artifact</li>
 <li><a href="https://github.com/mohamad824/stellar-settleback/blob/main/docs/VALIDATION.md">docs/VALIDATION.md</a> — reviewer checklist</li>
-<li><a href="https://github.com/mohamad824/stellar-settleback/tree/main/evidence">evidence/</a> — mainnet scan, batch-100 case, benchmark, testnet proof, PostgreSQL, multi-server simulation</li>
+<li><a href="https://github.com/mohamad824/stellar-settleback/tree/main/evidence">evidence/</a> — mainnet scan, batch-100 case, synthetic benchmark (1,000 scenarios / 1,450 checks), testnet proof, PostgreSQL, multi-server simulation</li>
+<li><a href="https://github.com/mohamad824/stellar-settleback/blob/main/evidence/external-mainnet-benchmark-2026-12-23.md">External-data benchmark</a> — 5,000 real mainnet tx; failed-tx ops only, check composition stated (echo vs op-agreement vs safety); external data, not external-reviewer validation</li>
+<li><a href="https://github.com/mohamad824/stellar-settleback/blob/main/evidence/clean-clone-reproduce-2026-12-23.md">Clean-clone reproduction</a> — operator-run, not independent validation</li>
+<li><a href="https://github.com/mohamad824/stellar-settleback/blob/main/evidence/two-host-simulation-2026-12-23.md">Two-host network-namespace simulation</a> — single CI runner, not separate physical hosts or production</li>
+<li><a href="https://github.com/mohamad824/stellar-settleback/blob/main/evidence/demo-headless-2026-12-23.md">Demo headless-Chromium log</a> · <a href="https://github.com/mohamad824/stellar-settleback/blob/main/evidence/perf-batch5000-2026-12-23.md">5,000-row perf log</a> · <a href="https://github.com/mohamad824/stellar-settleback/blob/main/evidence/pilot-live-2026-12-23/receipt.md">Pilot-kit live receipt</a></li>
 <li><a href="https://github.com/mohamad824/stellar-settleback/blob/daily-scan/docs/daily-scan.md">Daily operator-run payout-failure scan</a> (daily-scan branch)</li>
 <li><a href="./">Demo60</a> — six engines in your browser, real mainnet batch</li>
 </ul>
