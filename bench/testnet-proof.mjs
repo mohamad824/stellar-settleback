@@ -23,7 +23,7 @@ console.log('verifyBeforeSigning ok=',v.ok,v.warning);
 const hashes=[];
 for (const step of plan.steps) {
   const tx=S.TransactionBuilder.fromXDR(step.xdr,S.Networks.TESTNET);
-  tx.sign(sender); // independent signer: SettleBack never held this key
+  tx.sign(sender); // signer outside SettleBack, same operator process: private key never enters the product
   const r=await fetch(`${H}/transactions`,{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},
     body:new URLSearchParams({tx:tx.toEnvelope().toXDR('base64')})});
   const j=await r.json();

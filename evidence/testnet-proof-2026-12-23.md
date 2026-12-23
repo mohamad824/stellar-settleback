@@ -1,6 +1,9 @@
 # Testnet recovery proof — 23 Dec 2026 (operator-run, not traction)
-Ephemeral friendbot accounts; SettleBack built unsigned XDR, an independent
-signer (key never held by SettleBack) signed and submitted to Horizon testnet.
+Ephemeral friendbot accounts; SettleBack built unsigned XDR. The private key
+never enters SettleBack: an ephemeral keypair in the same operator process,
+outside the product, signed and submitted to Horizon testnet. This proves the
+non-custodial technical flow only — it is not a third-party audit, and there
+is no independent validation or customer pilot yet.
 Scenario: two op_no_destination payments 5 + 7 XLM to a missing account
 aggregated into one 12 XLM claimable park + one 3 XLM re-issue.
 verifyBeforeSigning: ok (fresh sequence, simulation safe, guard clear).

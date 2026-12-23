@@ -57,15 +57,28 @@ export function classify(rawCode) {
 }
 export function decodeResultCodes(resultXdr) {
   const r = S.xdr.TransactionResult.fromXDR(resultXdr, 'base64');
-  let res = r.result();
-  const txCode = res.switch().name;
-  if (txCode === 'txFeeBumpInnerFailed') res = res.innerResultPair().result().result();
+  // SDK >=14 XDR objects are plain: {result:{type,results:[{type,tr:{type,
+  // <kind>Result:{type}}}]}}; SDK 13 used accessor methods. Support both so
+  // the vendored browser bundle and Node SDK can differ during upgrades.
+  const plain = r.result && typeof r.result === 'object';
+  let res = plain ? r.result : r.result();
+  const txCode = plain ? res.type : res.switch().name;
+  if (txCode === 'txFeeBumpInnerFailed')
+    res = plain ? res.innerResultPair.result.result : res.innerResultPair().result().result();
   let ops = [];
-  try { ops = res.results().map(o => {
-    if (o.switch().name !== 'opInner') return { raw: o.switch().name };
-    const tr = o.tr(); const kind = tr.switch().name;
-    return { kind, raw: tr[kind + 'Result']().switch().name };
-  }); } catch { /* tx-level failure, no op results */ }
+  try {
+    const list = plain ? (res.results || []) : res.results();
+    ops = list.map(o => {
+      if (plain) {
+        if (o.type !== 'opInner') return { raw: o.type };
+        const kind = o.tr.type;
+        return { kind, raw: o.tr[kind + 'Result'].type };
+      }
+      if (o.switch().name !== 'opInner') return { raw: o.switch().name };
+      const tr = o.tr(); const kind = tr.switch().name;
+      return { kind, raw: tr[kind + 'Result']().switch().name };
+    });
+  } catch { /* tx-level failure, no op results */ }
   return { txCode, ops };
 }
 const assetLabel = a => !a ? null : a.isNative() ? 'XLM' : `${a.code}:${a.issuer}`;
@@ -84,7 +97,7 @@ export function diagnoseTx(record, { expectedMemo } = {}) {
   try { tx = new S.Transaction(record.envelope_xdr, NETWORK); }
   catch { tx = new S.FeeBumpTransaction(record.envelope_xdr, NETWORK).innerTransaction; }
   const { txCode, ops: codes } = decodeResultCodes(record.result_xdr);
-  const memo = tx.memo.type === 'none' ? null : String(tx.memo.value ?? '');
+  const memo = tx.memo.type === 'none' ? null : tx.memo.value instanceof Uint8Array ? new TextDecoder().decode(tx.memo.value) : String(tx.memo.value ?? '');
   const operations = tx.operations.map((o, i) => {
     const raw = codes[i]?.raw || (record.successful ? 'success' : 'unknown');
     const cls = record.successful ? 'success' : classify(raw);

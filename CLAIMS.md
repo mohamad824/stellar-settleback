@@ -22,11 +22,11 @@ Anything not listed here is not claimed.
 | Flowchart implemented as state machine, all branches tested | `src/flow.mjs runFlow`; 4 flow tests (failed, uncertain+fee-bump, uncertain→escalate, success) |
 | 48 automated tests pass; CI on every push | `npm test`; `.github/workflows/ci.yml` |
 | No custody, no keys, no submission anywhere in code | grep: no `sign(`, no secret keys, Horizon GET only |
-| No external pilot / no traction | stated once in README + demo; evidence is mainnet pain data, not users |
+| No independent validation / no customer pilot / no traction | stated once in README + demo + BUIDL draft; evidence is mainnet pain data, not users |
 | Not an SDP replacement; independent layer beside SDP/wallets/x402 | README positioning + differentiation table |
 | Claimable parking aggregates amounts per destination+asset (5+7=12, nothing dropped) | `src/engines/planner.mjs`; P0 regression |
 | Sequence re-validation before signing: moved sequence = stale, DO NOT SIGN, rebuilt plan | `validatePlanSequences`; P1 regression |
 | Ambiguous reconciliation: identical+memo, identical memo-different (memo-matched), one claimable for many rows, outside scan window = missing/unknown | `src/engines/reconciler.mjs`; regression test |
 | Benchmark 1,000 scenarios / 1,450 checks, published as-is — synthetic, limited to self-defined scenarios, not proof against all production conditions | `bench/scenarios.mjs`; `evidence/benchmark-2026-12-23.md` |
-| Testnet recovery XDR signed by ephemeral independent signer, submitted, hashes verified — operator-run proof, NOT an external independent signer audit | `evidence/testnet-proof-2026-12-23.md`; `bench/testnet-proof.mjs` |
+| Testnet proof demonstrates the non-custodial technical flow only: ephemeral keypair, signer in the same operator process, private key never enters SettleBack, signer outside the product; submitted hashes verified — NOT a third-party audit | `evidence/testnet-proof-2026-12-23.md`; `bench/testnet-proof.mjs` |
 | verifyBeforeSigning gate binds reservations: `reservePlan` → verify with reservationIds → sign → `markSettled(reservationId)`; unreserved plan, unknown/settled reservation, or blocked step without XDR (pure operator top-up excepted) never passes; WARN similar payouts pass only via confirmation recorded at reserve time or explicit per-payout gate confirmation | `src/engines/planner.mjs`, `src/engines/guard.mjs reservePlan`; audit-round-2 regressions (unreserved, second operator, blocked vs top-up, confirmed repeat) |

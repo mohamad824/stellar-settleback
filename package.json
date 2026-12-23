@@ -3,12 +3,18 @@
   "version": "0.1.0",
   "description": "Autonomous payment recovery & reconciliation infrastructure for Stellar disbursement and agent-payment operators. Read-only diagnosis, unsigned recovery XDR, human approval. No custody, no keys, no execution.",
   "type": "module",
-  "bin": { "settleback": "bin/settleback.mjs" },
+  "bin": {
+    "settleback": "bin/settleback.mjs"
+  },
   "scripts": {
     "test": "node --test",
     "demo": "node -e \"console.log('Open demo/index.html or the GitHub Pages demo60 link in README')\""
   },
-  "engines": { "node": ">=20" },
+  "engines": {
+    "node": ">=20"
+  },
   "license": "MIT",
-  "dependencies": { "@stellar/stellar-sdk": "^13.3.0" }
+  "dependencies": {
+    "@stellar/stellar-sdk": "17.4.0"
+  }
 }

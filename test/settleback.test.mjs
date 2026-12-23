@@ -45,7 +45,7 @@ test('planner: batch -> 3 claimable parks + 97-payment reissue, all unsigned, se
   }
   const reTx = new S.Transaction(re.xdr, S.Networks.PUBLIC);
   assert.equal(reTx.operations.length, 97);
-  assert.equal(String(reTx.memo.value), 'claim your (HAX) airdrop');
+  assert.equal(reTx.memo.value instanceof Uint8Array ? new TextDecoder().decode(reTx.memo.value) : String(reTx.memo.value), 'claim your (HAX) airdrop');
 });
 test('planner: op_no_trust -> recipient trustline step first, then reissue', () => {
   const d = diagnoseTx(fx.noTrust);
