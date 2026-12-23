@@ -697,3 +697,82 @@ test('audit2 P1 simulator: AUTH_REQUIRED trustline unauthorized; failed chunk sp
   assert.equal(sim2.results[0].predicted, 'would_fail_atomically');
   assert.equal(sim2.results[1].predicted, 'success'); // balance intact after rollback
 });
+
+// Multi-host guard store (23 Dec 14:15 review): shared transactional DB,
+// UNIQUE(sender, idempotency_key) as race arbiter.
+test('sqlite store: unique constraint blocks cross-instance, salary repeat + other sender pass', async () => {
+  const { SqliteGuardStore } = await import('../src/stores/sqlite-store.mjs');
+  const dir = mkdtempSync(join(tmpdir(), 'sb-sqlite-'));
+  const db = join(dir, 'guard.db');
+  const hostA = new DuplicateGuard(new SqliteGuardStore(db));
+  const hostB = new DuplicateGuard(new SqliteGuardStore(db)); // second "host", same DB
+  const pay = { sender: 'GS', idempotencyKey: 'salary-2026-12', destination: 'GD', asset: 'XLM', amount: '25', memo: 'salary' };
+  const r1 = hostA.reserve(pay, 'host-a');
+  assert.equal(r1.reserved, true); assert.ok(r1.reservationId);
+  assert.equal(hostB.reserve(pay, 'host-b').reserved, false); // unique constraint
+  assert.equal(hostB.check(pay).blocked, true);
+  assert.equal(hostB.reserve({ ...pay, idempotencyKey: 'salary-2027-01' }, 'host-b').reserved, true); // next period
+  assert.equal(hostB.reserve({ ...pay, sender: 'GOTHER' }, 'host-b').reserved, true); // other sender, same key
+  // settle/release by reservationId only, across instances; settled permanent
+  assert.equal(hostB.markSettled(r1.reservationId, 'txhash1').settled, true);
+  assert.equal(hostA.release(r1.reservationId).released, false);
+  assert.equal(hostA.markSettled(r1.reservationId, 'other').settled, false);
+  assert.match(hostA.check(pay).detail, /double-pay/);
+  hostA.store.close(); hostB.store.close();
+});
+test('sqlite store: 8 processes reserving same key — exactly one wins', async () => {
+  const { execFile } = await import('node:child_process');
+  const dir = mkdtempSync(join(tmpdir(), 'sb-sqlite-race-'));
+  const db = join(dir, 'guard.db');
+  const script = `import { DuplicateGuard } from ${JSON.stringify(new URL('../src/engines/guard.mjs', import.meta.url).href)};
+    import { SqliteGuardStore } from ${JSON.stringify(new URL('../src/stores/sqlite-store.mjs', import.meta.url).href)};
+    const g = new DuplicateGuard(new SqliteGuardStore(${JSON.stringify(db)}));
+    console.log(g.reserve({ sender:'GS', idempotencyKey:'k1', destination:'GD', asset:'XLM', amount:'5', memo:'' }, 'host-' + process.pid).reserved);`;
+  const run = () => new Promise((res, rej) => execFile(process.execPath,
+    ['--input-type=module', '-e', script], (e, out) => e ? rej(e) : res(out.trim())));
+  const results = await Promise.all(Array.from({ length: 8 }, run));
+  assert.equal(results.filter(r => r === 'true').length, 1);
+});
+test('sqlite store: crash mid-transaction rolls back, committed reservation survives kill', async () => {
+  const { spawn } = await import('node:child_process');
+  const { SqliteGuardStore } = await import('../src/stores/sqlite-store.mjs');
+  const dir = mkdtempSync(join(tmpdir(), 'sb-sqlite-crash-'));
+  const db = join(dir, 'guard.db');
+  const pay = { sender: 'GS', idempotencyKey: 'crash-k', destination: 'GD', asset: 'XLM', amount: '5', memo: '' };
+  // Child opens BEGIN IMMEDIATE, inserts, then hangs; kill -9 => rollback.
+  const hang = `import { SqliteGuardStore } from ${JSON.stringify(new URL('../src/stores/sqlite-store.mjs', import.meta.url).href)};
+    const s = new SqliteGuardStore(${JSON.stringify(db)});
+    s.db.exec('BEGIN IMMEDIATE');
+    s.insert({ storeKey:'x', reservationId:'r-crash', sender:'GS', idempotencyKey:'crash-k',
+      fingerprint:'f', status:'reserved', reservedBy:'crashed', reservedAt:'t', payout:{} });
+    console.log('inserted-uncommitted'); setInterval(() => {}, 1000);`;
+  const child = spawn(process.execPath, ['--input-type=module', '-e', hang], { stdio: ['ignore', 'pipe', 'inherit'] });
+  await new Promise(res => child.stdout.once('data', res));
+  child.kill('SIGKILL');
+  await new Promise(res => child.once('exit', res));
+  const g = new DuplicateGuard(new SqliteGuardStore(db));
+  assert.equal(g.reserve(pay, 'after-crash').reserved, true); // uncommitted insert rolled back
+  // Committed reservation survives a fresh instance (restart / other host).
+  const g2 = new DuplicateGuard(new SqliteGuardStore(db));
+  assert.equal(g2.reserve(pay, 'other-host').reserved, false);
+  g.store.close(); g2.store.close();
+});
+test('postgres store: same unique-constraint semantics (pg-mem, not a live server)', async () => {
+  const { newDb } = await import('pg-mem');
+  const { PostgresGuardStore, AsyncDuplicateGuard } = await import('../src/stores/postgres-store.mjs');
+  const mem = newDb();
+  const { Pool } = mem.adapters.createPg();
+  const store = new PostgresGuardStore(new Pool());
+  await store.init();
+  const hostA = new AsyncDuplicateGuard(store);
+  const hostB = new AsyncDuplicateGuard(store); // second host, same database
+  const pay = { sender: 'GS', idempotencyKey: 'salary-2026-12', destination: 'GD', asset: 'XLM', amount: '25', memo: 'salary' };
+  const [a, b] = await Promise.all([hostA.reserve(pay, 'host-a'), hostB.reserve(pay, 'host-b')]);
+  assert.equal([a, b].filter(r => r.reserved).length, 1); // exactly one winner
+  const winner = a.reserved ? a : b;
+  assert.equal((await hostB.reserve({ ...pay, idempotencyKey: 'salary-2027-01' })).reserved, true);
+  assert.equal((await hostB.reserve({ ...pay, sender: 'GOTHER' })).reserved, true);
+  assert.equal((await hostB.markSettled(winner.reservationId, 'txhash1')).settled, true);
+  assert.equal((await hostA.release(winner.reservationId)).released, false);
+  assert.match((await hostA.check(pay)).detail, /double-pay/);
+});
