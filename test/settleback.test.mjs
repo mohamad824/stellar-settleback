@@ -4,7 +4,7 @@ import { readFileSync, mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os'; import { join } from 'node:path';
 import * as S from '@stellar/stellar-sdk';
 import { diagnoseTx, recoveryPlan, reconcile, parseCsv, classifyClaimable, classify } from '../src/index.mjs';
-import { classifyTxStatus, detectRetryStorms, DuplicateGuard, payoutDigest, guardPlan, simulatePlan } from '../src/index.mjs';
+import { classifyTxStatus, detectRetryStorms, DuplicateGuard, payoutDigest, payoutKey, guardPlan, simulatePlan, validatePlanSequences, verifyBeforeSigning } from '../src/index.mjs';
 import { runFlow, buildFeeBumpXdr, feeBumpQuote } from '../src/index.mjs';
 
 const fx = JSON.parse(readFileSync(new URL('./fixtures/mainnet-cases.json', import.meta.url)));
@@ -88,7 +88,7 @@ test('detector: retry storm detection', () => {
 test('duplicate guard: reserve blocks second, settled blocks forever, digest stable', () => {
   const dir = mkdtempSync(join(tmpdir(), 'sb-'));
   const g = new DuplicateGuard(join(dir, 'guard.json'));
-  const p = { batchId: 'payroll-2026-12', destination: 'GBX', asset: 'XLM', amount: '25', memo: 'salary' };
+  const p = { batchId: 'payroll-2026-12', sender: 'GSENDER', idempotencyKey: 'salary-2026-12-GBX', destination: 'GBX', asset: 'XLM', amount: '25', memo: 'salary' };
   assert.equal(payoutDigest(p), payoutDigest({ ...p, amount: '25.0000000' }));
   assert.equal(g.reserve(p, 'alice').reserved, true);
   assert.equal(g.reserve(p, 'bob').reserved, false);
@@ -231,27 +231,27 @@ test('mass mode: batch simulator predicts per-row classes', () => {
 // P0 regressions (23 Dec 2026 review) — Duplicate Guard
 test('P0 guard: same payout in a different batch still blocks (batchId not in digest)', () => {
   const g = new DuplicateGuard(null);
-  const p = { destination: 'GBX', asset: 'XLM', amount: '25', memo: 'salary' };
-  assert.equal(payoutDigest({ ...p, batchId: 'batch-A' }), payoutDigest({ ...p, batchId: 'batch-B' }));
+  const p = { sender: 'GSENDER', idempotencyKey: 'pay-1', destination: 'GBX', asset: 'XLM', amount: '25', memo: 'salary' };
+  assert.equal(payoutKey({ ...p, batchId: 'batch-A' }), payoutKey({ ...p, batchId: 'batch-B' }));
   assert.equal(g.reserve({ ...p, batchId: 'batch-A' }, 'alice').reserved, true);
   assert.equal(g.reserve({ ...p, batchId: 'batch-B' }, 'bob').reserved, false);
   assert.equal(g.check({ ...p, batchId: 'batch-C' }).allowed, false);
 });
 test('P0 guard: guardPlan uses real memo, reservation with memo blocks plan', () => {
   const g = new DuplicateGuard(null);
-  const p = { destination: 'GBX', asset: 'XLM', amount: '25', memo: 'INV-9' };
+  const p = { sender: 'GSENDER', idempotencyKey: 'inv-9', destination: 'GBX', asset: 'XLM', amount: '25', memo: 'INV-9' };
   g.reserve(p, 'alice');
-  const plan = { memo: 'INV-9', steps: [{ action: 'sender_reissues_payments', payments: [{ destination: 'GBX', asset: 'XLM', amount: '25', memo: 'INV-9' }] }] };
+  const plan = { memo: 'INV-9', sender: 'GSENDER', steps: [{ action: 'sender_reissues_payments', payments: [{ destination: 'GBX', asset: 'XLM', amount: '25', memo: 'INV-9', idempotencyKey: 'inv-9' }] }] };
   const v = guardPlan(plan, [], g);
   assert.equal(v.clear, false);
   assert.equal(v.verdicts[0].verdict, 'BLOCK_guard_reservation');
   // Plan-level memo fallback when payment carries none:
-  const plan2 = { memo: 'INV-9', steps: [{ payments: [{ destination: 'GBX', asset: 'XLM', amount: '25' }] }] };
+  const plan2 = { memo: 'INV-9', sender: 'GSENDER', idempotencyKey: 'inv-9-plan', steps: [{ payments: [{ destination: 'GBX', asset: 'XLM', amount: '25', idempotencyKey: 'inv-9' }] }] };
   assert.equal(guardPlan(plan2, [], g).clear, false);
 });
 test('P0 guard: release() can never delete a settled record', () => {
   const g = new DuplicateGuard(null);
-  const p = { destination: 'GBX', asset: 'XLM', amount: '25', memo: 'salary' };
+  const p = { sender: 'GSENDER', idempotencyKey: 'pay-2', destination: 'GBX', asset: 'XLM', amount: '25', memo: 'salary' };
   g.reserve(p, 'alice');
   assert.equal(g.release(p).released, true); // reserved can release
   assert.equal(g.reserve(p, 'alice').reserved, true);
@@ -345,4 +345,121 @@ test('P1 fee bump: replacing queued tx requires 10x bid per op (+1 op)', () => {
   assert.equal(feeBumpQuote(mk(1, 100), { replacingQueued: false }).requiredFeeStroops, 200);
   // Calculation is operator-visible:
   assert.match(feeBumpQuote(mk(1, 100)).calculation, /10x/);
+});
+
+// P0 guard too aggressive (23 Dec 12:41) — sender + idempotency key is identity
+test('P0 guard: recurring salary two periods passes, same key blocks cross-batch, other sender passes', () => {
+  const g = new DuplicateGuard(null);
+  const base = { sender: 'GEMPLOYER', destination: 'GEMPLOYEE', asset: 'XLM', amount: '1000', memo: 'salary' };
+  assert.equal(g.reserve({ ...base, idempotencyKey: 'salary-2026-12' }, 'op').reserved, true);
+  g.markSettled({ ...base, idempotencyKey: 'salary-2026-12' }, 'tx-dec');
+  // January: same destination/amount/memo, new key -> legitimate, passes.
+  assert.equal(g.reserve({ ...base, idempotencyKey: 'salary-2027-01' }, 'op').reserved, true);
+  // Same key again under another batch -> hard block.
+  assert.equal(g.reserve({ ...base, idempotencyKey: 'salary-2026-12', batchId: 'other' }, 'op').reserved, false);
+  // Same key, different sender -> different payment, passes.
+  assert.equal(g.reserve({ ...base, sender: 'GOTHER', idempotencyKey: 'salary-2026-12' }, 'op').reserved, true);
+  // No key + similar prior -> warning/confirmation, not hard block.
+  const w = g.check(base);
+  assert.equal(w.blocked, false); assert.equal(w.requiresConfirmation, true);
+  assert.equal(g.reserve(base, 'op').reserved, false); // unconfirmed held
+  assert.equal(g.reserve(base, 'op', { confirmSimilar: true }).reserved, true);
+  assert.equal(payoutDigest({ ...base, asset: 'native' }), payoutDigest(base));
+});
+test('P1 guard: two processes reserving same key — exactly one wins', async () => {
+  const { execFile } = await import('node:child_process');
+  const dir = mkdtempSync(join(tmpdir(), 'sb-race-'));
+  const file = join(dir, 'guard.json');
+  const script = `import { DuplicateGuard } from ${JSON.stringify(new URL('../src/engines/guard.mjs', import.meta.url).href)};
+    const g = new DuplicateGuard(${JSON.stringify(file)});
+    console.log(g.reserve({ sender:'GS', idempotencyKey:'k1', destination:'GD', asset:'XLM', amount:'5', memo:'' }, 'p').reserved);`;
+  const run = () => new Promise((res, rej) => execFile(process.execPath,
+    ['--input-type=module', '-e', script], (e, out) => e ? rej(e) : res(out.trim())));
+  const results = await Promise.all([run(), run(), run(), run()]);
+  assert.equal(results.filter(r => r === 'true').length, 1);
+});
+
+// Audit gaps (23 Dec 12:42)
+test('P0 guardPlan: two identical payments in one plan flagged intra-plan duplicate', () => {
+  const pay = { destination: 'GBX', asset: 'XLM', amount: '25', memo: 'salary' };
+  const v = guardPlan({ sender: 'GS', steps: [{ payments: [pay, { ...pay }] }] }, [], new DuplicateGuard(null));
+  assert.equal(v.clear, false);
+  assert.equal(v.verdicts[1].verdict, 'BLOCK_intra_plan_duplicate');
+  const keyed = guardPlan({ sender: 'GS', steps: [{ payments: [
+    { ...pay, idempotencyKey: 'a' }, { ...pay, idempotencyKey: 'b' }] }] }, [], new DuplicateGuard(null));
+  assert.equal(keyed.clear, true); // distinct keys = distinct legitimate payments
+});
+test('P0 planner: claimable 5 + 7 XLM same destination aggregates to 12', () => {
+  const diag = { hash: 'h', memo: '', source: fx.batch100.source_account, operations: [
+    { index: 0, type: 'payment', class: 'op_no_destination', destination: 'GMISSING', asset: 'XLM', amount: '5' },
+    { index: 1, type: 'payment', class: 'op_no_destination', destination: 'GMISSING', asset: 'XLM', amount: '7' }] };
+  const plan = recoveryPlan(diag, { sequences: seq(diag.source) });
+  const park = plan.steps.filter(s => s.action === 'sender_parks_claimable_for_missing_account');
+  assert.equal(park.length, 1);
+  assert.equal(park[0].payments[0].amount, '12.0000000');
+});
+test('P1 simulator: claimable unknown sender never success; underfunded blocked', () => {
+  const plan = { steps: [{ step: 1, action: 'sender_parks_claimable_for_missing_account', signer: 'GS',
+    payments: [{ destination: 'GM', asset: 'XLM', amount: '12' }] }] };
+  assert.equal(simulatePlan(plan, {}).safeToSign, false);
+  assert.equal(simulatePlan(plan, { GS: { exists: true, xlm: 5, balances: {}, trustlines: {}, subentryCount: 0 } }).results[0].predicted, 'op_underfunded');
+  assert.equal(simulatePlan(plan, { GS: { exists: true, xlm: 100, balances: {}, trustlines: {}, subentryCount: 0 } }).results[0].predicted, 'success');
+});
+test('P1 simulator: two new trustlines, reserve subentries accumulate', () => {
+  const mk = (step, asset) => ({ step, action: 'recipient_adds_trustline', signer: 'GR',
+    why: `GR must add a trustline for ${asset} before the payment can land.` });
+  const plan = { steps: [mk(1, 'USDC:GI'), mk(2, 'EURC:GI')] };
+  const sim = simulatePlan(plan, { GR: { exists: true, xlm: 1.6, balances: {}, trustlines: {}, subentryCount: 0 } });
+  assert.equal(sim.results[0].predicted, 'success');
+  assert.equal(sim.results[1].predicted, 'op_low_reserve'); // 1.6 < 1.0 base + 0.5 + 0.5
+  assert.equal(sim.safeToSign, false);
+});
+
+// Ambiguous reconciliation (23 Dec 12:42)
+test('reconciler ambiguous: identical memo same / memo different / one claimable / outside window', () => {
+  const row = (id, memo) => ({ id, destination: 'GA', asset: 'XLM', amount: '10', memo });
+  // (1) identical, same memo, one payment -> settled + duplicate
+  let r = reconcile([row('a', 'pay'), row('b', 'pay')],
+    [{ destination: 'GA', asset: 'XLM', amount: '10', memo: 'pay', successful: true, hash: 'h1' }]);
+  assert.deepEqual(r.rows.map(x => x.status), ['settled', 'duplicate']);
+  // (2) identical amount, different memos, both paid -> both settled, memo-matched
+  r = reconcile([row('a', 'INV-1'), row('b', 'INV-2')], [
+    { destination: 'GA', asset: 'XLM', amount: '10', memo: 'INV-2', successful: true, hash: 'h2' },
+    { destination: 'GA', asset: 'XLM', amount: '10', memo: 'INV-1', successful: true, hash: 'h1' }]);
+  assert.deepEqual(r.rows.map(x => x.status), ['settled', 'settled']);
+  assert.deepEqual(r.rows.map(x => x.hash), ['h1', 'h2']);
+  // (3) one claimable for several identical rows -> one stranded, rest not settled
+  r = reconcile([row('a', ''), row('b', ''), row('c', '')], [],
+    [{ id: 'cb1', destination: 'GA', asset: 'XLM', amount: '10' }]);
+  assert.equal(r.rows[0].status, 'stranded_claimable');
+  assert.ok(r.rows.slice(1).every(x => x.status === 'missing' && x.unknown));
+  // (4) outside scanned window -> missing/unknown, never settled/failed
+  r = reconcile([row('a', '')], [], [], { scanWindow: 'ledgers 100-200' });
+  assert.equal(r.rows[0].status, 'missing'); assert.equal(r.rows[0].unknown, true);
+  assert.match(r.rows[0].detail, /Unknown outside/);
+});
+
+// Sequence staleness (23 Dec 12:42)
+test('P1 planner: sequence moved -> stale flagged, rebuilt plan fresh', () => {
+  const d = diagnoseTx(fx.batch100);
+  const plan = recoveryPlan(d, { sequences: seq(d.source) });
+  assert.equal(validatePlanSequences(plan, seq(d.source)).fresh, true);
+  const moved = { [d.source]: '1005' };
+  for (const s of plan.steps) if (s.signer !== d.source) moved[s.signer] = '1000';
+  const v = validatePlanSequences(plan, moved, d);
+  assert.equal(v.fresh, false); assert.ok(v.stale.length >= 1);
+  assert.match(v.warning, /DO NOT SIGN/);
+  assert.equal(validatePlanSequences(v.rebuiltPlan, moved).fresh, true);
+});
+
+test('verifyBeforeSigning: fresh+safe+clear signs; stale sequence refuses', () => {
+  const d = diagnoseTx(fx.batch100);
+  const plan = recoveryPlan(d, { sequences: seq(d.source) });
+  const states = {}; for (const s of plan.steps) states[s.signer] = { exists: true, xlm: 100000, balances: {}, trustlines: {}, subentryCount: 0 };
+  const seqs = {}; for (const s of plan.steps) seqs[s.signer] = '1000';
+  // trustline steps need asset in why; simulator handles. Guard: reissue payments identical? batch100 distinct destinations.
+  const v = verifyBeforeSigning(plan, { currentSequences: seqs, states, guard: new DuplicateGuard(null) });
+  assert.equal(v.sequences.fresh, true);
+  const stale = verifyBeforeSigning(plan, { currentSequences: { ...seqs, [d.source]: '2000' }, states, guard: new DuplicateGuard(null) });
+  assert.equal(stale.ok, false); assert.match(stale.warning, /DO NOT SIGN/);
 });

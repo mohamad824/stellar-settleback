@@ -50,8 +50,8 @@ every branch unit-tested.
 |---|--------|--------------|------|-------|
 | 1 | Failure Detector | settled / failed_on_chain / **uncertain_held** / expired_never_landed; never calls an uncertain payment safe to retry; retry-storm detection | `src/engines/detector.mjs` | tests + live `detect` |
 | 2 | Root Cause Engine | Decodes envelope + result XDR (incl. fee-bump inner), classifies every op (`op_no_trust`, `op_underfunded`, `op_line_full`, `op_no_destination`, memo missing, atomic rollback…) with technical evidence | `src/engines/root-cause.mjs` `diagnoseTx` | real mainnet fixtures |
-| 3 | Recovery Planner | Safest recovery sequence: recipient trustline → claimable park → re-issue; **unsigned XDR per signer**, consecutive sequences, human approval per step; fee-bump XDR for uncertain txs | `src/engines/planner.mjs` `recoveryPlan`, `src/flow.mjs` `feeBumpQuote`/`buildFeeBumpXdr` (replace-by-fee 10× rule) | tests assert 0 signatures |
-| 4 | Duplicate Guard | Idempotency digest (destination\|asset\|amount\|memo — **no batchId**, so cross-batch duplicates block; real memo on every path; settled records can never be released), persisted across restarts | `src/engines/guard.mjs` | tests incl. persistence + P0 regressions |
+| 3 | Recovery Planner | Safest recovery sequence: recipient trustline → claimable park → re-issue; **unsigned XDR per signer**, consecutive sequences, human approval per step, **sequence re-validation before signing** (stale XDR flagged + rebuilt); claimable amounts aggregated per destination; fee-bump XDR for uncertain txs | `src/engines/planner.mjs` `recoveryPlan`, `src/flow.mjs` `feeBumpQuote`/`buildFeeBumpXdr` (replace-by-fee 10× rule) | tests assert 0 signatures |
+| 4 | Duplicate Guard | Hard identity = **sender + stable idempotency key** (blocks cross-batch/retry/restart; recurring salary with a new key passes; same key from another sender passes). No key → attribute similarity only **warns** for operator confirmation, never hard-blocks — honest limit: without a key, duplication cannot be proven. Atomic cross-process reservation (lockfile + reload-inside-lock + rename); settled never releasable; intra-plan duplicates flagged | `src/engines/guard.mjs` | 39 tests incl. concurrency + P0 regressions |
 | 5 | Payout Reconciler | Batch CSV expected vs ledger per row: settled / duplicate / stranded_claimable / failed / missing / settled_memo_mismatch + summary; stranded & dead claimable detection | `src/engines/reconciler.mjs` (one-to-one matching); `src/batch.mjs` | tests + 5,000-row run |
 | 6 | Recovery Simulator | Predicts per-step/per-row result codes **before signing**: sender balance accumulated across batch, fees, minimum reserve, asset authorization, trustline/line-full | `src/engines/simulator.mjs` `simulatePlan`/`simulateBatch` | tests + live `simulate` |
 
@@ -85,7 +85,7 @@ the evidence is real mainnet pain data, not traction.
 | Diagnoses a failed batch per-op from result XDR | partial (own submissions) | raw codes only | ❌ | ✅ any app's tx, incl. fee-bump inner |
 | Uncertain/timeout handling (safe-to-retry verdict) | own pipeline | ❌ | blind retry | ✅ detector + fee-bump branch |
 | Unsigned recovery XDR per signer (recipient trustline, claimable park, re-issue) | ❌ | ❌ | ❌ | ✅ |
-| Duplicate/idempotency guard across retries & batches | internal | ❌ | ❌ | ✅ persisted digest reservations |
+| Duplicate/idempotency guard across retries & batches | internal | ❌ | ❌ | ✅ sender+key reservations, atomic across processes |
 | Reconciles expected CSV vs ledger (duplicate/stranded/missing) | own records | ❌ | ❌ | ✅ any sender's batch |
 | Simulates recovery before signing | ❌ | ❌ | ❌ | ✅ |
 | Custody / keys | operator's | none | user's | **none, ever** |
@@ -112,3 +112,5 @@ node bin/settleback.mjs scan --pages 60    # classify recent mainnet failures
 
 Read-only against Horizon mainnet. No custody, no keys, no submission — ever.
 MIT licensed.
+
+**Production limit (honest):** guard persistence is a single-host file with atomic lockfile reservation — safe for concurrent processes on one host (tested: 4 processes, one winner). Multi-host production must move reservations to a transactional store with a unique constraint on (sender, idempotency_key). Without stable idempotency keys from the sending app, duplicate protection degrades to similarity warnings.
