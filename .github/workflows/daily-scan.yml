@@ -31,6 +31,8 @@ jobs:
             git show origin/daily-scan:data/daily-scan-history.json > data/daily-scan-history.json || true
           fi
       - run: node scripts/daily-scan.mjs 25
+        env:
+          SETTLEBACK_SCAN_SOURCE: GitHub Actions workflow
       - name: Publish scan result to daily-scan branch
         run: |
           git config user.name "github-actions[bot]"

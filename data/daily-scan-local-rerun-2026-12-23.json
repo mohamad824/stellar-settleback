@@ -1,0 +1,76 @@
+{
+  "label": "operator-run daily scan \u2014 NOT user traction, NOT a customer pilot, NOT independent validation",
+  "source": "operator local re-run (not a workflow result)",
+  "generatedAt": "2026-12-23T08:25:44.247Z",
+  "scanned": 5000,
+  "failedTransactions": 1004,
+  "failureRate": 0.2008,
+  "ledgerRange": [
+    66144562,
+    66144585
+  ],
+  "timeRange": [
+    "2026-12-23T08:23:40Z",
+    "2026-12-23T08:25:35Z"
+  ],
+  "paymentFamilyFailures": 321,
+  "payoutDefinition": "payout-relevant = raw result codes in the payment, path-payment, or create-account families whose class is op_underfunded, op_no_destination, op_no_trust, op_line_full, or op_not_authorized; trading-offer failures (manageSellOffer*/manageBuyOffer*/createPassiveSellOffer*), claimable/trustline/contract failures, and slippage guards (op_under_destmin/op_over_sendmax/op_too_few_offers) are excluded",
+  "payoutRelevant": {
+    "op_underfunded": 62,
+    "op_no_destination": 0,
+    "op_no_trust": 32,
+    "op_line_full": 0,
+    "op_not_authorized": 0
+  },
+  "payoutRelevantTotal": 94,
+  "failureFamilies": {
+    "trading_offer": 624,
+    "path_payment": 289,
+    "payment": 32,
+    "create_account": 21,
+    "other": 3,
+    "contract": 165,
+    "trustline": 3
+  },
+  "tradingOfferFailures": 624,
+  "tradingOfferUnderfundedExcluded": 126,
+  "failureClasses": {
+    "op_underfunded": 188,
+    "op_low_reserve": 48,
+    "op_no_trust": 32,
+    "op_src_no_trust": 29,
+    "op_no_account": 3,
+    "op_contract_trapped": 164,
+    "op_offer_not_found": 442,
+    "op_under_destmin": 158,
+    "unknown": 13,
+    "op_over_sendmax": 48,
+    "op_too_few_offers": 11,
+    "op_invalid_limit": 1
+  },
+  "rawCodes": {
+    "manageBuyOfferUnderfunded": 15,
+    "pathPaymentStrictSendUnderfunded": 14,
+    "paymentUnderfunded": 29,
+    "manageBuyOfferLowReserve": 25,
+    "manageSellOfferLowReserve": 21,
+    "createAccountUnderfunded": 19,
+    "pathPaymentStrictSendNoTrust": 29,
+    "pathPaymentStrictSendSrcNoTrust": 29,
+    "createAccountLowReserve": 2,
+    "opNoAccount": 3,
+    "invokeHostFunctionTrapped": 164,
+    "manageSellOfferUnderfunded": 111,
+    "manageSellOfferNotFound": 442,
+    "pathPaymentStrictSendUnderDestmin": 158,
+    "changeTrustCannotDelete": 2,
+    "pathPaymentStrictReceiveOverSendmax": 48,
+    "manageBuyOfferCrossSelf": 2,
+    "pathPaymentStrictReceiveTooFewOffers": 10,
+    "manageSellOfferCrossSelf": 8,
+    "invokeHostFunctionResourceLimitExceeded": 1,
+    "pathPaymentStrictSendTooFewOffers": 1,
+    "changeTrustInvalidLimit": 1,
+    "paymentNoTrust": 3
+  }
+}

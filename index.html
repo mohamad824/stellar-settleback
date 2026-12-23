@@ -35,7 +35,7 @@ The independent recovery + reconciliation layer beside SDP, wallets, x402 facili
 <button id="upload">Reconcile uploaded CSV</button>
 <pre id="batchout"></pre></div>
 
-<p class="sub">Pilot status, stated once: no customer pilot and no independent reviewer yet; traction 0 stars, 0 forks. Pain evidence is real mainnet data (evidence/ in repo), not traction.</p>
+<p class="sub">Pilot status, stated once: no customer pilot and no independent reviewer yet; traction 0 stars, 0 forks. Pain evidence is real mainnet data (evidence/ in repo), not traction. Known gaps: no live multi-host production use — one-VM multi-server simulation plus two-host network-namespace simulation on a single CI runner, neither separate physical hosts nor a production deployment; 1,000-scenario benchmark synthetic; daily scan exactly one successful workflow result so far.</p>
 <script type="module">
 import { fetchTx, sequencesFor, fetchAccountStates, classifyTxStatus, diagnoseTx, recoveryPlan,
   DuplicateGuard, guardPlan, reservePlan, verifyBeforeSigning, simulatePlan, parseCsv, analyzeBatch, runFlow } from './src/index.mjs';

@@ -1,0 +1,84 @@
+{
+  "generatedAt": "2026-12-23T10:25:42.554Z",
+  "node": "v24.22.1",
+  "platform": "linux x64",
+  "rows": 5000,
+  "onchain": 2000,
+  "runs": [
+    {
+      "run": 1,
+      "ms": 86.1,
+      "elapsedMs": 85.8,
+      "summary": {
+        "settled": 1000,
+        "failed": 1000,
+        "missing": 3000
+      }
+    },
+    {
+      "run": 2,
+      "ms": 105.7,
+      "elapsedMs": 105.7,
+      "summary": {
+        "settled": 1000,
+        "failed": 1000,
+        "missing": 3000
+      }
+    },
+    {
+      "run": 3,
+      "ms": 62.5,
+      "elapsedMs": 62.4,
+      "summary": {
+        "settled": 1000,
+        "failed": 1000,
+        "missing": 3000
+      }
+    },
+    {
+      "run": 4,
+      "ms": 74,
+      "elapsedMs": 73.9,
+      "summary": {
+        "settled": 1000,
+        "failed": 1000,
+        "missing": 3000
+      }
+    },
+    {
+      "run": 5,
+      "ms": 50.2,
+      "elapsedMs": 50.2,
+      "summary": {
+        "settled": 1000,
+        "failed": 1000,
+        "missing": 3000
+      }
+    },
+    {
+      "run": 6,
+      "ms": 52,
+      "elapsedMs": 52,
+      "summary": {
+        "settled": 1000,
+        "failed": 1000,
+        "missing": 3000
+      }
+    },
+    {
+      "run": 7,
+      "ms": 57.9,
+      "elapsedMs": 57.9,
+      "summary": {
+        "settled": 1000,
+        "failed": 1000,
+        "missing": 3000
+      }
+    }
+  ],
+  "medianMs": 62.5,
+  "minMs": 50.2,
+  "maxMs": 105.7,
+  "assertedBound": "test suite asserts 5,000 rows < 5,000 ms",
+  "note": "synthetic rows, same shape as demo synthetic run; timing is this machine only"
+}

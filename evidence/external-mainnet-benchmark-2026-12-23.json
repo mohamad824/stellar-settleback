@@ -1,33 +1,56 @@
 {
   "label": "external-data benchmark — real mainnet transactions not created by the owner; NOT external-reviewer validation, NOT a customer pilot",
-  "generatedAt": "2026-12-23T10:07:29.952Z",
+  "groundTruth": "bench-side SDK decode of result_xdr raw codes, class names via the product classify() table (shared naming; Horizon list records carry no result_codes)",
+  "generatedAt": "2026-12-23T10:25:25.886Z",
   "scanned": 5000,
-  "failed": 1290,
-  "succeeded": 3710,
+  "failed": 1919,
+  "succeeded": 3081,
   "ledgerRange": [
-    66145790,
-    66145806
+    66146007,
+    66146021
   ],
   "diagnose": {
     "ok": 5000,
     "crash": 0
   },
   "opComparison": {
-    "compared": 2737,
-    "classAgree": 2737,
+    "scope": "operations of failed transactions only; successful transactions not compared",
+    "compared": 2598,
+    "classAgree": 2598,
     "agreeRate": 1,
     "unknown": 0,
-    "unknownCodes": {}
+    "unknownCodes": {},
+    "composition": {
+      "payoutRelevant": 93,
+      "tradingOffer": 806,
+      "other": 1699
+    }
   },
-  "payoutRelevantOps": 140,
-  "tradingOfferOpsExcluded": 1032,
   "adversarialMutations": {
     "total": 600,
-    "safe": 600
+    "returnedDiagnosis": 0,
+    "threw": 600,
+    "dangerousVerdicts": 0,
+    "note": "threw is counted as threw, not handled; safety property is zero dangerous verdicts"
   },
   "checks": {
-    "total": 15003,
-    "pass": 15003,
+    "total": 17602,
+    "pass": 17602,
+    "byCategory": {
+      "echo": {
+        "total": 15000,
+        "pass": 15000
+      },
+      "opAgreement": {
+        "total": 2598,
+        "pass": 2598
+      },
+      "safety": {
+        "total": 4,
+        "pass": 4
+      }
+    },
+    "note": "echo checks are low-information per-transaction echoes; substantive = opAgreement + safety",
     "failures": []
   }
 }
