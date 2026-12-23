@@ -127,8 +127,11 @@ async function main() {
     // Orchestrator namespace network: bridge 10.77.0.1, hosts .12/.13.
     sh('ip link set lo up');
     try { sh('sysctl -qw net.ipv4.conf.all.rp_filter=0 net.ipv4.ip_forward=1'); } catch {}
-    // No bridge module in this kernel: parent veth ends each carry
-    // 10.77.0.1/32 (PG listen address), workers route via 10.77.0.1.
+    // Bridge when the kernel has it (CI runner); fallback: parent veth
+    // ends each carry 10.77.0.1/32 (PG listen address).
+    let bridged = true;
+    try { sh('ip link add br-sb type bridge'); sh('ip addr add 10.77.0.1/24 dev br-sb'); sh('ip link set br-sb up'); }
+    catch { bridged = false; }
 
     // PostgreSQL primary + streaming standby (uid 65534 (nobody)).
     asPg(`${pgBin}/initdb -D ${dir}/pg1 -U postgres --auth=trust -E UTF8 >/dev/null`);
@@ -161,7 +164,8 @@ async function main() {
       await sleep(400);
       sh(`ip link add veth-${host} type veth peer name veth-${host}-ns`);
       sh(`ip link set veth-${host}-ns netns ${worker.pid}`);
-      sh(`ip addr add 10.77.0.1/32 dev veth-${host}`);
+      if (bridged) sh(`ip link set veth-${host} master br-sb`);
+      else sh(`ip addr add 10.77.0.1/32 dev veth-${host}`);
       sh(`ip link set veth-${host} up`);
       console.log(`host ${host}: separate netns, ${ip}/24 via veth-${host} -> 10.77.0.1`);
     }
