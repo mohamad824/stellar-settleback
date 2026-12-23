@@ -14,10 +14,10 @@ const CLASS = {
   pathPaymentStrictReceiveOverSendmax:'op_over_sendmax', pathPaymentStrictReceiveTooFewOffers:'op_too_few_offers',
   createAccountUnderfunded:'op_underfunded', createAccountLowReserve:'op_low_reserve',
   createAccountAlreadyExist:'op_already_exist', changeTrustInvalidLimit:'op_invalid_limit',
-  changeTrustLowReserve:'op_low_reserve', manageSellOfferUnderfunded:'op_underfunded',
+  changeTrustLowReserve:'op_low_reserve', changeTrustNoIssuer:'op_no_issuer', manageSellOfferUnderfunded:'op_underfunded',
   manageBuyOfferUnderfunded:'op_underfunded', manageSellOfferLowReserve:'op_low_reserve',
   manageBuyOfferLowReserve:'op_low_reserve', manageSellOfferNotFound:'op_offer_not_found',
-  manageBuyOfferNotFound:'op_offer_not_found', claimClaimableBalanceNoTrust:'op_no_trust',
+  manageBuyOfferNotFound:'op_offer_not_found', manageSellOfferCrossSelf:'op_cross_self', manageBuyOfferCrossSelf:'op_cross_self', claimClaimableBalanceNoTrust:'op_no_trust',
   claimClaimableBalanceLineFull:'op_line_full', claimClaimableBalanceDoesNotExist:'op_claimable_missing',
   invokeHostFunctionTrapped:'op_contract_trapped', opNoAccount:'op_no_account', opBadAuth:'op_bad_auth',
 };
@@ -39,6 +39,8 @@ export const EXPLAIN = {
   op_no_account:'Operation source account does not exist.',
   op_bad_auth:'Missing or insufficient signatures for the operation source.',
   op_already_exist:'Destination account already exists.',
+  op_no_issuer:'Asset issuer account does not exist, so no trustline can be created for it.',
+  op_cross_self:'Offer would cross an existing offer from the same account.',
   success:'Operation would have succeeded, but Stellar transactions are atomic: one failed operation rolls back every operation in the transaction.',
   unknown:'Unclassified result code; raw code preserved for manual review.',
 };
