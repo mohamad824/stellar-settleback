@@ -35,6 +35,18 @@ export function reconcile(expected, onchain, claimables = [], { scanWindow = nul
       m.set(k, t); }
     return m; };
   const settledTally = tally(settledAll), expectedTally = tally(expected);
+  // Duplicate-evidence index: settled keys by memo (+ any-memo), sender-aware
+  // via per-key sender sets. Keeps the missing-row check O(1) instead of
+  // scanning every settled payment per row (5,000-row batch).
+  const dupIndex = new Map();
+  for (const p of settledAll) {
+    const k = key(p.destination, p.asset, p.amount);
+    if (!dupIndex.has(k)) dupIndex.set(k, { any: [], byMemo: new Map() });
+    const idx = dupIndex.get(k), snd = senderOf(p);
+    idx.any.push(snd);
+    if (!idx.byMemo.has(memoOf(p))) idx.byMemo.set(memoOf(p), []);
+    idx.byMemo.get(memoOf(p)).push(snd);
+  }
   const compatCount = (t, e) => { if (!t) return 0; const snd = senderOf(e);
     return snd ? (t.bySender.get(snd) || 0) + t.noSender : t.total; };
   const compatSettledCount = e => compatCount(settledTally.get(key(e.destination, e.asset, e.amount)), e);
@@ -90,8 +102,9 @@ export function reconcile(expected, onchain, claimables = [], { scanWindow = nul
     // Duplicate only when a consumed payment could have been THIS row's
     // (same memo, or no memo expected). If every settled payment carries a
     // different memo, this row is simply unpaid/unknown — missing, not dup.
-    const dupEvidence = settledAll.some(p => key(p.destination, p.asset, p.amount) === key(e.destination, e.asset, e.amount) &&
-      senderCompat(senderOf(p), senderOf(e)) && (memoOf(e) === '' || memoOf(p) === memoOf(e)));
+    const dupIdx = dupIndex.get(key(e.destination, e.asset, e.amount));
+    const dupSenders = dupIdx ? (memoOf(e) === '' ? dupIdx.any : (dupIdx.byMemo.get(memoOf(e)) || [])) : [];
+    const dupEvidence = dupSenders.some(snd => senderCompat(snd, senderOf(e)));
     if (dupEvidence) {
       rows[i] = { ...e, status: 'duplicate',
         detail: `Identical expected row #${nthCompat[i]}: the ${compatSettledCount(e)} successful payment(s) for this destination/asset/amount were already consumed one-to-one by earlier identical row(s). No separate ledger payment exists for this row — duplicate entry or unpaid; operator must verify before any re-issue (Duplicate Guard will block an identical re-send).` };
