@@ -29,6 +29,17 @@ export function recoveryPlan(diag, { sequences = {} } = {}) {
   const failed = diag.operations.filter(o => o.class !== 'success');
   const healthyPays = diag.operations.filter(o => o.class === 'success' && o.type === 'payment');
   const seen = new Set();
+  // Aggregate claimable parking per destination+asset: two failed payments
+  // 5 + 7 XLM to one missing account park ONE claimable of 12 — never dedup
+  // the second amount away.
+  const claimableTotals = new Map();
+  for (const o of failed) if (o.class === 'op_no_destination' && o.destination && o.asset) {
+    const k = `${o.destination}:${o.asset}`;
+    const cur = claimableTotals.get(k) || { stroops: 0n, count: 0 };
+    cur.stroops += BigInt(Math.round(Number(o.amount) * 1e7)); cur.count++;
+    claimableTotals.set(k, cur);
+  }
+  const fmt = st => `${st / 10000000n}.${String(st % 10000000n).padStart(7, '0')}`;
   for (const o of failed) {
     if (!o.destination || !o.asset) continue;
     const key = `${o.class}:${o.destination}:${o.asset}`;
@@ -40,10 +51,13 @@ export function recoveryPlan(diag, { sequences = {} } = {}) {
         fallback: 'If the recipient cannot act, the sender can instead park the funds as a claimable balance so value is reserved and claimable later.' },
         seq => buildUnsigned({ source: o.destination, sequence: seq, operations: [S.Operation.changeTrust({ asset: assetFromLabel(o.asset) })] }));
     } else if (o.class === 'op_no_destination') {
+      const total = claimableTotals.get(`${o.destination}:${o.asset}`);
+      const parkAmount = fmt(total.stroops);
       emit({ action: 'sender_parks_claimable_for_missing_account', signer: diag.source, signerRole: 'sender/operator',
-        why: `${o.destination} does not exist on-chain. A claimable balance reserves ${o.amount} ${o.asset} for that address without needing the account to exist yet; the recipient claims after creating the account. (For XLM, createAccount with >=1 XLM is the alternative.)` },
+        payments: [{ destination: o.destination, asset: o.asset, amount: parkAmount, memo: diag.memo ?? '' }],
+        why: `${o.destination} does not exist on-chain. A claimable balance reserves ${parkAmount} ${o.asset} (aggregated from ${total.count} failed payment(s)) for that address without needing the account to exist yet; the recipient claims after creating the account. (For XLM, createAccount with >=1 XLM is the alternative.)` },
         seq => buildUnsigned({ source: diag.source, sequence: seq, memo: diag.memo,
-          operations: [S.Operation.createClaimableBalance({ asset: assetFromLabel(o.asset), amount: o.amount,
+          operations: [S.Operation.createClaimableBalance({ asset: assetFromLabel(o.asset), amount: parkAmount,
             claimants: [new S.Claimant(o.destination, S.Claimant.predicateUnconditional())] })] }));
     } else if (o.class === 'op_underfunded') {
       step({ action: 'operator_tops_up_sender_before_retry', signer: diag.source, signerRole: 'sender/operator', xdr: null,
@@ -78,4 +92,24 @@ export function reportMarkdown(diag, plan) {
       s.xdr ? `- Unsigned XDR:\n\n\`\`\`\n${s.xdr}\n\`\`\`` : `- XDR: none — ${s.blocked || 'operator action, see why'}`, '');
   }
   return lines.join('\n');
+}
+
+// Sequence freshness: unsigned XDR built now may be stale hours later if the
+// signer sent other transactions. Re-validate against CURRENT sequences
+// before signing; stale steps must be rebuilt, never signed as-is.
+export function validatePlanSequences(plan, currentSequences, diag = null) {
+  const offset = {}, stale = [];
+  for (const s of plan.steps) {
+    if (!s.xdr || s.sequenceUsed == null) continue;
+    const cur = currentSequences[s.signer];
+    if (cur == null) { stale.push({ step: s.step, signer: s.signer, reason: 'current sequence unavailable — fetch before signing' }); continue; }
+    const expected = String(BigInt(cur) + BigInt(offset[s.signer] || 0));
+    offset[s.signer] = (offset[s.signer] || 0) + 1;
+    if (expected !== String(s.sequenceUsed))
+      stale.push({ step: s.step, signer: s.signer, builtSequence: s.sequenceUsed, currentExpected: expected,
+        reason: `signer sequence moved (${s.sequenceUsed} -> ${expected}); XDR is stale and would fail or be rejected` });
+  }
+  return { fresh: stale.length === 0, stale,
+    warning: stale.length ? `DO NOT SIGN: ${stale.length} step(s) stale. Rebuild the plan against current sequences first.` : 'All step sequences match current account sequences.',
+    rebuiltPlan: stale.length && diag ? recoveryPlan(diag, { sequences: currentSequences }) : null };
 }

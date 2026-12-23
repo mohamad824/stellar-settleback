@@ -2,7 +2,7 @@
 // Reconciliation status itself reflects one-to-one matching; intra-batch
 // duplicates are also listed explicitly for the operator.
 import { reconcile } from './engines/reconciler.mjs';
-import { payoutDigest } from './engines/guard.mjs';
+import { payoutDigest, payoutKey } from './engines/guard.mjs';
 export { simulateBatch } from './engines/simulator.mjs';
 export function analyzeBatch(rows, onchain, claimables = [], failures = []) {
   const t0 = performance.now();
@@ -16,7 +16,10 @@ export function analyzeBatch(rows, onchain, claimables = [], failures = []) {
   }
   const seen = new Map(), intraDuplicates = [];
   for (const r of rows) {
-    const d = payoutDigest({ destination: r.destination, asset: r.asset, amount: r.amount, memo: r.memo || '' });
+    // Intra-batch identity: sender+idempotency key when the row carries one
+    // (CSV column idempotency_key), else attribute similarity within this batch.
+    const d = payoutKey({ sender: r.sender, idempotencyKey: r.idempotencyKey || r.idempotency_key })
+      ?? payoutDigest({ destination: r.destination, asset: r.asset, amount: r.amount, memo: r.memo || '' });
     if (seen.has(d)) intraDuplicates.push({ id: r.id, duplicatesId: seen.get(d), digest: d });
     else seen.set(d, r.id);
   }

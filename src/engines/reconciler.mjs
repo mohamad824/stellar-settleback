@@ -10,8 +10,8 @@ export function parseCsv(text) {
     return Object.fromEntries(cols.map((c, i) => [c, vals[i] ?? '']));
   });
 }
-export function reconcile(expected, onchain, claimables = []) {
-  const key = (d, a, amt) => `${d}|${a}|${Number(amt).toFixed(7)}`;
+export function reconcile(expected, onchain, claimables = [], { scanWindow = null } = {}) {
+  const key = (d, a, amt) => `${d}|${a === 'native' ? 'XLM' : a}|${Number(amt).toFixed(7)}`;
   const settledPool = new Map(), failedPool = new Map(), claimPool = new Map();
   const push = (pool, k, v) => { if (!pool.has(k)) pool.set(k, []); pool.get(k).push(v); };
   for (const p of onchain) push(p.successful ? settledPool : failedPool, key(p.destination, p.asset, p.amount), p);
@@ -42,7 +42,9 @@ export function reconcile(expected, onchain, claimables = []) {
       return { ...e, status: 'failed', hash: f.hash, detail: `Failed attempt ${f.hash}; run diagnose + plan on it.` }; }
     if ((settledCount.get(k) || 0) > 0)
       return { ...e, status: 'duplicate', detail: `Identical expected row #${nth}: the ${settledCount.get(k)} successful payment(s) for this destination/asset/amount were already consumed one-to-one by earlier identical row(s). No separate ledger payment exists for this row — duplicate entry or unpaid; operator must verify before any re-issue (Duplicate Guard will block an identical re-send).` };
-    return { ...e, status: 'missing', detail: 'No successful, failed, or claimable record matches. Never attempted, or outside the scanned window.' };
+    return { ...e, status: 'missing', unknown: true,
+      detail: scanWindow ? `No record matches inside the scanned ledger window (${scanWindow}). Unknown outside it — not proven settled or failed; widen the scan before re-issuing.`
+        : 'No successful, failed, or claimable record matches. Never attempted, or outside the scanned window — unknown, not proven settled or failed.' };
   });
   const summary = {};
   for (const r of rows) summary[r.status] = (summary[r.status] || 0) + 1;

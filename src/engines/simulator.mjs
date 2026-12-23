@@ -32,13 +32,39 @@ export function simulatePlan(plan, states) {
       const m = s.why.match(/trustline for (\S+)|limit on (\S+)/);
       const asset = m?.[1] || m?.[2];
       const acct = work[s.signer] ??= { exists: true, xlm: 0, balances: {}, trustlines: {} };
-      const ok = acct.exists && acct.xlm >= minReserve(acct) + (acct.trustlines[asset] ? 0 : RESERVE);
-      if (ok && asset) acct.trustlines[asset] = { limit: Number.MAX_SAFE_INTEGER, balance: acct.trustlines[asset]?.balance ?? 0, authorized: true };
+      const isNew = asset && !acct.trustlines[asset];
+      const ok = acct.exists && acct.xlm >= minReserve(acct) + (isNew ? RESERVE : 0);
+      if (ok && asset) { acct.trustlines[asset] = { limit: Number.MAX_SAFE_INTEGER, balance: acct.trustlines[asset]?.balance ?? 0, authorized: true };
+        if (isNew) acct.subentryCount = (acct.subentryCount ?? 0) + 1; }
       return { step: s.step, action: s.action, predicted: ok ? 'success' : 'op_low_reserve',
         detail: ok ? 'Recipient can cover the trustline reserve; prerequisite will land.' : 'Recipient XLM cannot cover the additional 0.5 XLM reserve; fund the recipient first or park a claimable balance.' };
     }
-    if (s.action === 'sender_parks_claimable_for_missing_account')
-      return { step: s.step, action: s.action, predicted: 'success', detail: 'Claimable balances do not require the destination account to exist.' };
+    if (s.action === 'sender_parks_claimable_for_missing_account') {
+      // Destination need not exist, but the SENDER must fund it: balance
+      // accumulated across steps, fee, +0.5 XLM claimable reserve subentry,
+      // asset authorization. Unknown sender state is never success.
+      const src = work[s.signer];
+      if (!src?.exists) return { step: s.step, action: s.action, predicted: 'sender_state_unknown',
+        detail: 'Sender state unknown; claimable parking cannot be predicted success.' };
+      spends[s.signer] ??= newSpend(src);
+      const spend = spends[s.signer];
+      for (const p of s.payments || []) {
+        const amount = Number(p.amount);
+        if (p.asset !== 'XLM' && src.trustlines?.[p.asset]?.authorized === false)
+          return { step: s.step, action: s.action, predicted: 'op_not_authorized', detail: `Sender not authorized for ${p.asset}.` };
+        if (p.asset === 'XLM' && spend.xlm - amount - FEE_XLM < minReserve(src) + RESERVE)
+          return { step: s.step, action: s.action, predicted: 'op_underfunded', detail: 'Sender XLM cannot cover claimable amount + fee + 0.5 XLM reserve.' };
+        if (p.asset !== 'XLM' && (spend.balances[p.asset] ?? 0) < amount)
+          return { step: s.step, action: s.action, predicted: 'op_underfunded', detail: `Sender ${p.asset} balance insufficient for claimable amount.` };
+        if (p.asset !== 'XLM' && spend.xlm - FEE_XLM < minReserve(src) + RESERVE)
+          return { step: s.step, action: s.action, predicted: 'op_low_reserve', detail: 'Sender XLM cannot cover fee + 0.5 XLM claimable reserve.' };
+        if (p.asset === 'XLM') spend.xlm -= amount + FEE_XLM;
+        else { spend.balances[p.asset] -= amount; spend.xlm -= FEE_XLM; }
+        src.subentryCount = (src.subentryCount ?? 0) + 1;
+      }
+      return { step: s.step, action: s.action, predicted: 'success',
+        detail: 'Claimable parking funded: sender balance/fee/reserve/authorization checked; destination need not exist.' };
+    }
     if (s.action === 'sender_reissues_payments') {
       spends[s.signer] ??= newSpend(work[s.signer]);
       const per = (s.payments || []).map(p => ({ ...p, predicted: simulatePayment(s.signer, p, work, spends[s.signer]) }));
