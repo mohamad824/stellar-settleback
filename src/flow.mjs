@@ -1,36 +1,44 @@
-// SettleBack product flow — the exact operator loop:
-// Payment submitted → Monitor Stellar network → Transaction outcome?
-//   Success → Verify ledger result
-//   Timeout/Unknown → Investigate transaction hash → Already included?
-//       Yes → Verify ledger result · No → Root cause analysis
-//   Failed → Root cause analysis
-// → Generate recovery plan → Safe to retry or fee bump?
-//   Yes → Prepare recovery action (Duplicate Guard on this branch)
-//   No  → Escalate for operator approval
-// → Verify final ledger state → Reconciliation receipt
+// Product flow — Zul's flowchart as a tested state machine:
+// Payment submitted → Monitor → outcome? (Success→verify · Timeout/Unknown→
+// investigate hash→already included? · Failed→root cause) → recovery plan →
+// safe to retry or fee bump? (Yes→prepare, Duplicate Guard gating · No→
+// escalate) → verify final ledger state → reconciliation receipt.
+// Fee-bump pricing follows Stellar replace-by-fee: replacing a queued tx
+// needs bid-per-op >= 10x queued bid-per-op, fee bump counts as +1 op.
 import * as S from '@stellar/stellar-sdk';
-import { diagnoseTx, recoveryPlan, NETWORK } from './core.mjs';
-import { classifyTxStatus, simulatePlan, guardPlan } from './engines.mjs';
-
-// Unsigned fee-bump envelope wrapping the original transaction. The fee source
-// signs in their own wallet; SettleBack never signs or submits.
-export function buildFeeBumpXdr(originalEnvelopeXdr, feeSource, newFeeStroops) {
+import { NETWORK } from './horizon.mjs';
+import { classifyTxStatus } from './engines/detector.mjs';
+import { diagnoseTx } from './engines/root-cause.mjs';
+import { recoveryPlan } from './engines/planner.mjs';
+import { guardPlan } from './engines/guard.mjs';
+import { simulatePlan } from './engines/simulator.mjs';
+export function feeBumpQuote(originalEnvelopeXdr, { requestedFeeStroops = 0, replacingQueued = true } = {}) {
   const inner = new S.Transaction(originalEnvelopeXdr, NETWORK);
-  const fee = Math.max(Number(newFeeStroops), Number(inner.fee) + 100); // fee bump must exceed inner fee
-  const bump = S.TransactionBuilder.buildFeeBumpTransaction(feeSource, String(fee), inner, NETWORK);
+  const innerOps = inner.operations.length, innerFee = Number(inner.fee), totalOps = innerOps + 1;
+  const validityMin = Math.max(100 * totalOps, Math.ceil(innerFee / innerOps) * totalOps);
+  const replacementMin = Math.ceil((10 * innerFee * totalOps) / innerOps);
+  const requiredFeeStroops = replacingQueued ? Math.max(validityMin, replacementMin) : validityMin;
+  const feeStroops = Math.max(Number(requestedFeeStroops) || 0, requiredFeeStroops);
+  return { innerOps, innerFeeStroops: innerFee, innerBidPerOp: innerFee / innerOps, totalOps,
+    validityMinStroops: validityMin, replacementMinStroops: replacingQueued ? replacementMin : null,
+    requiredFeeStroops, feeStroops, bidPerOp: feeStroops / totalOps, replacingQueued,
+    calculation: replacingQueued
+      ? `Replace-by-fee: bid/op must be >=10x queued bid/op (${innerFee}/${innerOps}=${innerFee / innerOps} stroops/op); fee bump counts as +1 op (${totalOps} total) => required >= ceil(10x${innerFee}x${totalOps}/${innerOps}) = ${replacementMin} stroops. Using ${feeStroops} stroops (${feeStroops / totalOps}/op).`
+      : `No queued tx to replace: validity minimum ${validityMin} stroops (100x${totalOps} ops, bid/op >= inner ${innerFee / innerOps}). Using ${feeStroops} stroops.` };
+}
+export function buildFeeBumpXdr(originalEnvelopeXdr, feeSource, newFeeStroops, opts = {}) {
+  const inner = new S.Transaction(originalEnvelopeXdr, NETWORK);
+  const q = feeBumpQuote(originalEnvelopeXdr, { requestedFeeStroops: newFeeStroops, ...opts });
+  // SDK buildFeeBumpTransaction takes BASE fee (per operation), not total.
+  const bump = S.TransactionBuilder.buildFeeBumpTransaction(feeSource, String(Math.ceil(q.feeStroops / q.totalOps)), inner, NETWORK);
   return bump.toEnvelope().toXDR('base64');
 }
-
-// Pure state machine over already-fetched evidence (unit-testable, demo-friendly).
-// input: { record|null, submittedAt, maxTime, now, sequences, states, onchainSettled, guard, batchId, feeBump:{feeSource,newFeeStroops} }
 export function runFlow(input) {
-  const trace = [];
-  const go = (node, detail) => trace.push({ node, detail });
+  const trace = []; const go = (node, detail) => trace.push({ node, detail });
   go('payment_submitted', input.hash || '(hash pending)');
   go('monitor_stellar_network', 'Horizon mainnet, read-only');
   const det = classifyTxStatus(input);
   let diag = null, plan = null, simulation = null, guardVerdict = null, action = null;
-
   if (det.status === 'settled') {
     go('outcome_success', det.detail);
     go('verify_ledger_result', `ledger ${input.record.ledger}, successful=true`);
@@ -40,14 +48,14 @@ export function runFlow(input) {
       go('investigate_transaction_hash', input.hash);
       go('already_included?', input.record ? 'yes' : 'no');
       if (det.status === 'uncertain_held') {
-        // Not included YET and timebounds alive: the safe recovery action is a
-        // fee bump of the SAME transaction (same hash lineage, cannot double-pay),
-        // never a fresh re-issue. Duplicate Guard still gates it.
         plan = { steps: [] };
         if (input.feeBump && input.originalEnvelopeXdr) {
+          const opts = { replacingQueued: input.feeBump.replacingQueued !== false };
+          const quote = feeBumpQuote(input.originalEnvelopeXdr, { requestedFeeStroops: input.feeBump.newFeeStroops, ...opts });
           action = { kind: 'fee_bump_unsigned_xdr', signer: input.feeBump.feeSource,
-            xdr: buildFeeBumpXdr(input.originalEnvelopeXdr, input.feeBump.feeSource, input.feeBump.newFeeStroops),
-            why: 'Same inner transaction, higher fee. It can land at most once, so no double-pay is possible.' };
+            xdr: buildFeeBumpXdr(input.originalEnvelopeXdr, input.feeBump.feeSource, input.feeBump.newFeeStroops, opts),
+            feeCalculation: quote,
+            why: `Same inner transaction, higher fee. It can land at most once, so no double-pay is possible. ${quote.calculation}` };
           go('safe_to_retry_or_fee_bump?', 'fee bump yes — identical inner tx, cannot double-pay; fresh re-issue NO while outcome uncertain');
           go('prepare_recovery_action', 'unsigned fee-bump XDR for human signer');
         } else {
@@ -59,17 +67,14 @@ export function runFlow(input) {
         return { trace, detector: det, diagnosis: diag, plan, simulation, guard: guardVerdict, action,
           receipt: { hash: input.hash, status: 'uncertain_held', safeToRetry: false } };
       }
-    } else {
-      go('outcome_failed', det.detail);
-    }
-    // Failed on-chain, or expired-never-landed with a known envelope: root cause → plan.
+    } else go('outcome_failed', det.detail);
     if (input.record) {
       diag = diagnoseTx(input.record, { expectedMemo: input.expectedMemo });
       go('root_cause_analysis', `${diag.verdict}; classes=${JSON.stringify(diag.failureClasses)}`);
       plan = recoveryPlan(diag, { sequences: input.sequences || {} });
       go('generate_recovery_plan', `${plan.steps.length} step(s), unsigned XDR per signer`);
       simulation = input.states ? simulatePlan(plan, input.states) : null;
-      guardVerdict = guardPlan(plan, input.onchainSettled || [], input.guard || null, input.batchId || '');
+      guardVerdict = guardPlan(plan, input.onchainSettled || [], input.guard || null);
       const safe = det.safeToRetry && guardVerdict.clear && (simulation ? simulation.safeToSign : true);
       go('safe_to_retry_or_fee_bump?', safe
         ? `yes — detector=${det.status}, duplicateGuard=clear, simulator=${simulation ? 'safe' : 'not run'}`

@@ -2,9 +2,9 @@
 // settleback — diagnose failed Stellar payments, plan unsigned recovery, reconcile batches.
 // Read-only against Horizon mainnet. Never holds keys, never submits.
 import { readFileSync, writeFileSync } from 'node:fs';
-import { diagnoseTx, recoveryPlan, reconcile, parseCsv, classifyClaimable, fetchTx, sequencesFor, scanRecent, reportMarkdown, HORIZON } from '../src/core.mjs';
-import { detectTx, DuplicateGuard, guardPlan, fetchAccountStates, simulatePlan } from '../src/engines.mjs';
-import { analyzeBatch } from '../src/batch.mjs';
+import { diagnoseTx, recoveryPlan, reconcile, parseCsv, classifyClaimable, fetchTx, sequencesFor, scanRecent, reportMarkdown, HORIZON } from '../src/index.mjs';
+import { detectTx, DuplicateGuard, guardPlan, fetchAccountStates, simulatePlan } from '../src/index.mjs';
+import { analyzeBatch } from '../src/index.mjs';
 
 const [cmd, arg, ...rest] = process.argv.slice(2);
 const argv = process.argv.slice(2);
@@ -39,9 +39,9 @@ try {
     const accounts = [diag.source, ...diag.operations.map(o => o.destination).filter(Boolean)];
     out({ hash: arg, simulation: simulatePlan(plan, await fetchAccountStates(accounts)) });
   } else if (cmd === 'guard') {
-    // settleback guard check|reserve|settled <state.json> --destination G.. --asset XLM|CODE:ISSUER --amount N [--batch id] [--memo m] [--hash h]
+    // settleback guard check|reserve|settled <state.json> --destination G.. --asset XLM|CODE:ISSUER --amount N  [--memo m] [--hash h] (batch id is NOT part of the digest: same payout in another batch still blocks)
     const guard = new DuplicateGuard(rest[1]);
-    const payout = { batchId: flag('--batch') || '', destination: flag('--destination'), asset: flag('--asset'), amount: flag('--amount'), memo: flag('--memo') || '' };
+    const payout = { destination: flag('--destination'), asset: flag('--asset'), amount: flag('--amount'), memo: flag('--memo') || '' };
     out(arg === 'reserve' ? guard.reserve(payout, flag('--by') || 'operator')
       : arg === 'settled' ? guard.markSettled(payout, flag('--hash'))
       : guard.check(payout));
@@ -105,7 +105,7 @@ Usage:
   settleback claimable <G...>                stranded/dead claimable balances for a claimant
   settleback detect <tx-hash> [--submitted-at ISO] [--max-time unix]
   settleback simulate <tx-hash>              predict plan outcome vs current state, before signing
-  settleback guard check|reserve|settled <state.json> --destination G.. --asset XLM --amount N [--batch id]
+  settleback guard check|reserve|settled <state.json> --destination G.. --asset XLM --amount N [--memo m]
   settleback batch <batch.csv> --fixture <onchain.json>   mass mode: thousands of payouts
   settleback scan [--pages 10]               classify recent mainnet failures`);
     process.exit(cmd ? 1 : 0);

@@ -3,9 +3,9 @@ import assert from 'node:assert/strict';
 import { readFileSync, mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os'; import { join } from 'node:path';
 import * as S from '@stellar/stellar-sdk';
-import { diagnoseTx, recoveryPlan, reconcile, parseCsv, classifyClaimable, classify } from '../src/core.mjs';
-import { classifyTxStatus, detectRetryStorms, DuplicateGuard, payoutDigest, guardPlan, simulatePlan } from '../src/engines.mjs';
-import { runFlow, buildFeeBumpXdr } from '../src/flow.mjs';
+import { diagnoseTx, recoveryPlan, reconcile, parseCsv, classifyClaimable, classify } from '../src/index.mjs';
+import { classifyTxStatus, detectRetryStorms, DuplicateGuard, payoutDigest, guardPlan, simulatePlan } from '../src/index.mjs';
+import { runFlow, buildFeeBumpXdr, feeBumpQuote } from '../src/index.mjs';
 
 const fx = JSON.parse(readFileSync(new URL('./fixtures/mainnet-cases.json', import.meta.url)));
 const seq = (a) => ({ [a]: '1000' });
@@ -201,7 +201,7 @@ test('fee bump builder wraps original inner tx', () => {
   assert.equal(bump.innerTransaction.operations.length, 1);
 });
 
-import { analyzeBatch, simulateBatch } from '../src/batch.mjs';
+import { analyzeBatch, simulateBatch } from '../src/index.mjs';
 test('mass mode: 5000-row batch reconciled + planned fast, duplicates blocked', () => {
   const rows = [], onchain = [];
   for (let i = 0; i < 5000; i++) {
@@ -223,7 +223,126 @@ test('mass mode: batch simulator predicts per-row classes', () => {
     { id: 'b', destination: 'GB', asset: 'USDC:GI', amount: '1' },
     { id: 'c', destination: 'GC', asset: 'XLM', amount: '1' },
   ];
-  const states = { GA: { exists: true, trustlines: {} }, GB: { exists: true, trustlines: {} } };
+  const states = { GSENDER: { exists: true, xlm: 100, balances: {}, trustlines: {}, subentryCount: 0 }, GA: { exists: true, trustlines: {} }, GB: { exists: true, trustlines: {} } };
   const s = simulateBatch(rows, states, 'GSENDER');
   assert.deepEqual(s.byClass, { success: 1, op_no_trust: 1, op_no_destination: 1 });
+});
+
+// P0 regressions (23 Dec 2026 review) — Duplicate Guard
+test('P0 guard: same payout in a different batch still blocks (batchId not in digest)', () => {
+  const g = new DuplicateGuard(null);
+  const p = { destination: 'GBX', asset: 'XLM', amount: '25', memo: 'salary' };
+  assert.equal(payoutDigest({ ...p, batchId: 'batch-A' }), payoutDigest({ ...p, batchId: 'batch-B' }));
+  assert.equal(g.reserve({ ...p, batchId: 'batch-A' }, 'alice').reserved, true);
+  assert.equal(g.reserve({ ...p, batchId: 'batch-B' }, 'bob').reserved, false);
+  assert.equal(g.check({ ...p, batchId: 'batch-C' }).allowed, false);
+});
+test('P0 guard: guardPlan uses real memo, reservation with memo blocks plan', () => {
+  const g = new DuplicateGuard(null);
+  const p = { destination: 'GBX', asset: 'XLM', amount: '25', memo: 'INV-9' };
+  g.reserve(p, 'alice');
+  const plan = { memo: 'INV-9', steps: [{ action: 'sender_reissues_payments', payments: [{ destination: 'GBX', asset: 'XLM', amount: '25', memo: 'INV-9' }] }] };
+  const v = guardPlan(plan, [], g);
+  assert.equal(v.clear, false);
+  assert.equal(v.verdicts[0].verdict, 'BLOCK_guard_reservation');
+  // Plan-level memo fallback when payment carries none:
+  const plan2 = { memo: 'INV-9', steps: [{ payments: [{ destination: 'GBX', asset: 'XLM', amount: '25' }] }] };
+  assert.equal(guardPlan(plan2, [], g).clear, false);
+});
+test('P0 guard: release() can never delete a settled record', () => {
+  const g = new DuplicateGuard(null);
+  const p = { destination: 'GBX', asset: 'XLM', amount: '25', memo: 'salary' };
+  g.reserve(p, 'alice');
+  assert.equal(g.release(p).released, true); // reserved can release
+  assert.equal(g.reserve(p, 'alice').reserved, true);
+  g.markSettled(p, 'txhash1');
+  const r = g.release(p);
+  assert.equal(r.released, false);
+  assert.equal(g.check(p).allowed, false); // still blocked forever
+  assert.match(g.check(p).detail, /Already settled/);
+});
+
+// P0 regression — reconciliation one-to-one
+test('P0 reconciler: two identical rows, one ledger payment -> one settled, one duplicate', () => {
+  const expected = [
+    { id: 'r1', destination: 'GA', asset: 'XLM', amount: '10', memo: 'pay' },
+    { id: 'r2', destination: 'GA', asset: 'XLM', amount: '10', memo: 'pay' },
+  ];
+  const onchain = [{ destination: 'GA', asset: 'XLM', amount: '10', memo: 'pay', hash: 'h1', successful: true }];
+  const r = reconcile(expected, onchain, []);
+  assert.deepEqual(r.rows.map(x => x.status), ['settled', 'duplicate']);
+  assert.equal(r.summary.settled, 1);
+  // Two real payments settle both rows:
+  const r2 = reconcile(expected, [...onchain, { ...onchain[0], hash: 'h2' }], []);
+  assert.deepEqual(r2.rows.map(x => x.status), ['settled', 'settled']);
+  // analyzeBatch surfaces it in reconciliation status, not only intraDuplicates:
+  const b = analyzeBatch(expected, onchain, [], []);
+  assert.deepEqual(b.rows.map(x => x.status), ['settled', 'duplicate']);
+  assert.equal(b.recovery.blockedDuplicates, 1);
+});
+
+// P0 regression — sequence chunks >100
+test('P0 planner: 250 payments -> 3 chunks, sequences consecutive without jumps', () => {
+  const src = S.Keypair.random().publicKey();
+  const diag = { hash: 'h', source: src, memo: 'payroll', operations: Array.from({ length: 250 }, () => ({
+    type: 'payment', class: 'success', destination: S.Keypair.random().publicKey(), asset: 'XLM', amount: '1' })) };
+  const plan = recoveryPlan(diag, { sequences: { [src]: '5000' } });
+  assert.equal(plan.steps.length, 3);
+  assert.deepEqual(plan.steps.map(s => s.payments.length), [100, 100, 50]);
+  assert.deepEqual(plan.steps.map(s => s.sequenceUsed), ['5000', '5001', '5002']);
+  // XDR-internal sequence = account sequence + 1, also consecutive:
+  const xdrSeqs = plan.steps.map(s => Number(new S.Transaction(s.xdr, S.Networks.PUBLIC).sequence));
+  assert.deepEqual(xdrSeqs, [5001, 5002, 5003]);
+  assert.ok(plan.steps.every(s => s.payments.every(p => p.memo === 'payroll')));
+});
+
+// P1 regression — simulateBatch sender-side checks
+test('P1 simulator: insufficient sender funds accumulated across batch never success', () => {
+  const rows = [
+    { id: 'a', destination: 'GA', asset: 'XLM', amount: '60' },
+    { id: 'b', destination: 'GB', asset: 'XLM', amount: '60' },
+  ];
+  const states = { GS: { exists: true, xlm: 101, balances: {}, trustlines: {}, subentryCount: 0 },
+    GA: { exists: true, trustlines: {} }, GB: { exists: true, trustlines: {} } };
+  const s = simulateBatch(rows, states, 'GS');
+  assert.deepEqual(s.rows.map(r => r.predicted), ['success', 'op_underfunded']); // 101-60-fee, reserve 1
+  // Asset balance accumulation + fee/reserve:
+  const rows2 = [
+    { id: 'a', destination: 'GA', asset: 'USDC:GI', amount: '70' },
+    { id: 'b', destination: 'GA', asset: 'USDC:GI', amount: '70' },
+  ];
+  const states2 = { GS: { exists: true, xlm: 2, balances: { 'USDC:GI': 100 }, trustlines: { 'USDC:GI': { limit: 1000, balance: 100, authorized: true } }, subentryCount: 0 },
+    GA: { exists: true, trustlines: { 'USDC:GI': { limit: 1000, balance: 0, authorized: true } } } };
+  assert.deepEqual(simulateBatch(rows2, states2, 'GS').rows.map(r => r.predicted), ['success', 'op_underfunded']);
+  // Unknown sender state is never success:
+  assert.equal(simulateBatch(rows, { GA: states.GA }, 'GS').rows[0].predicted, 'sender_state_unknown');
+});
+test('P1 simulator: unauthorized trustline predicts op_not_authorized', () => {
+  const rows = [{ id: 'a', destination: 'GA', asset: 'USDC:GI', amount: '10' }];
+  const states = { GS: { exists: true, xlm: 100, balances: { 'USDC:GI': 50 }, trustlines: { 'USDC:GI': { limit: 1000, balance: 50, authorized: true } }, subentryCount: 0 },
+    GA: { exists: true, trustlines: { 'USDC:GI': { limit: 1000, balance: 0, authorized: false } } } };
+  assert.equal(simulateBatch(rows, states, 'GS').rows[0].predicted, 'op_not_authorized');
+});
+
+// P1 regression — fee-bump replace-by-fee 10x rule
+test('P1 fee bump: replacing queued tx requires 10x bid per op (+1 op)', () => {
+  const kp = S.Keypair.random();
+  const mk = (ops, fee) => {
+    let b = new S.TransactionBuilder(new S.Account(kp.publicKey(), '10'),
+      { fee: String(fee), networkPassphrase: S.Networks.PUBLIC });
+    for (let i = 0; i < ops; i++) b = b.addOperation(S.Operation.payment({
+      destination: S.Keypair.random().publicKey(), asset: S.Asset.native(), amount: '1' }));
+    return b.setTimeout(600).build().toEnvelope().toXDR('base64');
+  };
+  // Docs example: 1 op @100 -> replacement needs 2,000 total.
+  assert.equal(feeBumpQuote(mk(1, 100)).requiredFeeStroops, 2000);
+  // 3 ops @300 total (100/op base fee) -> 4,000.
+  assert.equal(feeBumpQuote(mk(3, 100)).requiredFeeStroops, 4000);
+  // Builder raises a too-low request to the replacement minimum:
+  const bump = new S.FeeBumpTransaction(buildFeeBumpXdr(mk(1, 100), kp.publicKey(), 200), S.Networks.PUBLIC);
+  assert.equal(Number(bump.fee), 2000);
+  // Non-replacing validity minimum only:
+  assert.equal(feeBumpQuote(mk(1, 100), { replacingQueued: false }).requiredFeeStroops, 200);
+  // Calculation is operator-visible:
+  assert.match(feeBumpQuote(mk(1, 100)).calculation, /10x/);
 });
