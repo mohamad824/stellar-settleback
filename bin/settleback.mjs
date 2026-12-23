@@ -65,6 +65,19 @@ try {
     out({ summary: res.summary, rootCauses: res.rootCauses, intraDuplicates: res.intraDuplicates,
       recovery: res.recovery, performance: res.performance,
       rows: flag('--rows') ? res.rows : res.rows.slice(0, 20) });
+  } else if (cmd === 'pilot') {
+    // Self-serve pilot kit: public mainnet case (or --hash/--csv/--account), receipt out.
+    // Operator-run mechanism — NOT a customer pilot, NOT traction.
+    const { runPilotKit, receiptMarkdown } = await import('../scripts/pilot-kit.mjs');
+    const receipt = await runPilotKit({ hash: flag('--hash') || undefined,
+      csvText: flag('--csv') ? readFileSync(flag('--csv'), 'utf8') : undefined,
+      account: flag('--account'), offline: argv.includes('--offline') });
+    const outDir = flag('--out') || 'pilot-out';
+    const { mkdirSync } = await import('node:fs');
+    mkdirSync(outDir, { recursive: true });
+    writeFileSync(`${outDir}/receipt.json`, JSON.stringify(receipt, null, 2));
+    writeFileSync(`${outDir}/receipt.md`, receiptMarkdown(receipt));
+    console.log(receiptMarkdown(receipt));
   } else if (cmd === 'scan') {
     out(await scanRecent({ pages: Number(flag('--pages') || 10) }));
   } else if (cmd === 'claimable') {
@@ -116,7 +129,8 @@ Usage:
   settleback simulate <tx-hash>              predict plan outcome vs current state, before signing
   settleback guard check|reserve|settled <state.json> --destination G.. --asset XLM --amount N [--memo m]
   settleback batch <batch.csv> --fixture <onchain.json>   mass mode: thousands of payouts
-  settleback scan [--pages 10]               classify recent mainnet failures`);
+  settleback scan [--pages 10]               classify recent mainnet failures
+  settleback pilot [--offline] [--hash <tx>] [--csv my.csv --account G...]   self-serve pilot kit + receipt (operator-run, not traction)`);
     process.exit(cmd ? 1 : 0);
   }
 } catch (e) { console.error('error:', e.message); process.exit(1); }
