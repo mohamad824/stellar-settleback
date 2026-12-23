@@ -18,15 +18,16 @@ payouts) is the same six engines at company scale.
 ## 60-second judge path
 
 1. **Demo (no install):** https://mohamad824.github.io/stellar-settleback/ — one
-   click runs a real failed mainnet batch through all six engines; then a
-   5,000-row batch reconciliation in your browser; then diagnose any mainnet
-   tx hash live.
+   click runs a real failed mainnet batch through all six engines **in your
+   browser (same `src/index.mjs` core, live Horizon)**; batch CSV (published
+   sample, your own upload, or labeled synthetic 5,000-row) through the core
+   reconciler; diagnose any mainnet tx hash live with unsigned recovery XDR.
 2. **Real case:** tx `890a4c02…686f2` — 100 payments, 97 healthy, 3
    `op_no_destination`, atomic rollback, **nobody paid**. Generated report:
    [`evidence/case-batch100-report.md`](evidence/case-batch100-report.md).
 3. **CLI (2 commands):**
    ```bash
-   npm ci && npm test   # 22 tests
+   npm ci && npm test   # 30 tests
    node bin/settleback.mjs plan 890a4c02557fc5dc57f16b18f132ae49d297154792a793d76ced785f1814efae
    ```
 
@@ -47,12 +48,12 @@ every branch unit-tested.
 
 | # | Engine | What it does | Code | Proof |
 |---|--------|--------------|------|-------|
-| 1 | Failure Detector | settled / failed_on_chain / **uncertain_held** / expired_never_landed; never calls an uncertain payment safe to retry; retry-storm detection | `src/engines.mjs` `classifyTxStatus`, `detectTx`, `detectRetryStorms` | tests + live `detect` |
-| 2 | Root Cause Engine | Decodes envelope + result XDR (incl. fee-bump inner), classifies every op (`op_no_trust`, `op_underfunded`, `op_line_full`, `op_no_destination`, memo missing, atomic rollback…) with technical evidence | `src/core.mjs` `diagnoseTx` | real mainnet fixtures |
-| 3 | Recovery Planner | Safest recovery sequence: recipient trustline → claimable park → re-issue; **unsigned XDR per signer**, consecutive sequences, human approval per step; fee-bump XDR for uncertain txs | `src/core.mjs` `recoveryPlan`, `src/flow.mjs` `buildFeeBumpXdr` | tests assert 0 signatures |
-| 4 | Duplicate Guard | Idempotency digest reservation (batch\|destination\|asset\|amount\|memo), persisted across restarts; blocks already-settled / already-reserved; gates the retry/fee-bump branch | `src/engines.mjs` `DuplicateGuard`, `guardPlan` | tests incl. persistence |
-| 5 | Payout Reconciler | Batch CSV expected vs ledger per row: settled / duplicate / stranded_claimable / failed / missing / settled_memo_mismatch + summary; stranded & dead claimable detection | `src/core.mjs` `reconcile`, `classifyClaimable`; `src/batch.mjs` | tests + 5,000-row run |
-| 6 | Recovery Simulator | Predicts per-step result codes against current account state **before signing** (trustline reserve, line-full, underfunded, missing account); batch scenario simulation | `src/engines.mjs` `simulatePlan`, `src/batch.mjs` `simulateBatch` | tests + live `simulate` |
+| 1 | Failure Detector | settled / failed_on_chain / **uncertain_held** / expired_never_landed; never calls an uncertain payment safe to retry; retry-storm detection | `src/engines/detector.mjs` | tests + live `detect` |
+| 2 | Root Cause Engine | Decodes envelope + result XDR (incl. fee-bump inner), classifies every op (`op_no_trust`, `op_underfunded`, `op_line_full`, `op_no_destination`, memo missing, atomic rollback…) with technical evidence | `src/engines/root-cause.mjs` `diagnoseTx` | real mainnet fixtures |
+| 3 | Recovery Planner | Safest recovery sequence: recipient trustline → claimable park → re-issue; **unsigned XDR per signer**, consecutive sequences, human approval per step; fee-bump XDR for uncertain txs | `src/engines/planner.mjs` `recoveryPlan`, `src/flow.mjs` `feeBumpQuote`/`buildFeeBumpXdr` (replace-by-fee 10× rule) | tests assert 0 signatures |
+| 4 | Duplicate Guard | Idempotency digest (destination\|asset\|amount\|memo — **no batchId**, so cross-batch duplicates block; real memo on every path; settled records can never be released), persisted across restarts | `src/engines/guard.mjs` | tests incl. persistence + P0 regressions |
+| 5 | Payout Reconciler | Batch CSV expected vs ledger per row: settled / duplicate / stranded_claimable / failed / missing / settled_memo_mismatch + summary; stranded & dead claimable detection | `src/engines/reconciler.mjs` (one-to-one matching); `src/batch.mjs` | tests + 5,000-row run |
+| 6 | Recovery Simulator | Predicts per-step/per-row result codes **before signing**: sender balance accumulated across batch, fees, minimum reserve, asset authorization, trustline/line-full | `src/engines/simulator.mjs` `simulatePlan`/`simulateBatch` | tests + live `simulate` |
 
 ## Two modes, one core
 

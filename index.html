@@ -1,51 +1,130 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Stellar SettleBack — demo60</title>
+<title>Stellar SettleBack — demo60 (real engines in your browser)</title>
 <style>
 body{font-family:system-ui,sans-serif;background:#0b1220;color:#e6edf7;margin:0;padding:24px;max-width:980px;margin:auto}
-h1{margin:.2em 0}.sub{color:#93a4bd}button{background:#0d9488;color:#fff;border:0;padding:12px 20px;border-radius:10px;font-size:16px;cursor:pointer}
+h1{margin:.2em 0}.sub{color:#93a4bd}button{background:#0d9488;color:#fff;border:0;padding:12px 20px;border-radius:10px;font-size:16px;cursor:pointer;margin:4px 4px 4px 0}
 .card{background:#13203a;border:1px solid #2b4a7a;border-radius:12px;padding:16px;margin:14px 0}
-.eng{opacity:.25;transition:opacity .4s}.eng.on{opacity:1;border-color:#0d9488}
-code,pre{color:#5eead4;word-break:break-all;white-space:pre-wrap}input{width:70%;padding:10px;border-radius:8px;border:1px solid #2b4a7a;background:#0b1220;color:#fff}
+code,pre{color:#5eead4;word-break:break-all;white-space:pre-wrap;font-size:13px}
+input{width:65%;padding:10px;border-radius:8px;border:1px solid #2b4a7a;background:#0b1220;color:#fff}
 .badge{background:#3a2a13;color:#fbbf24;padding:2px 8px;border-radius:20px;font-size:12px}
-</style></head><body>
+.real{background:#123a2a;color:#34d399}.synth{background:#3a2a13;color:#fbbf24}
+</style>
+<script src="demo/vendor/stellar-sdk-minimal.min.js"></script>
+<script type="importmap">{"imports":{"@stellar/stellar-sdk":"./demo/shim-sdk.mjs","node:crypto":"./demo/shim-crypto.mjs","node:fs":"./demo/shim-fs.mjs"}}</script>
+</head><body>
 <h1>Stellar SettleBack</h1>
 <p class="sub"><b>Autonomous Payment Recovery &amp; Reconciliation Infrastructure.</b>
-The independent recovery + reconciliation layer that sits <b>beside</b> SDP, wallets, x402 facilitators and any payout app — they send, SettleBack recovers what failed or hung and reconciles the batch. No custody, no keys, unsigned XDR, human approval.</p>
-<p><span class="badge">60-second judge path</span> One click: a real failed mainnet batch → six engines → recovery plan → receipt. Then mass mode: 5,000-row batch reconciled in your browser.</p>
-<button id="run">▶ Run demo60 — real mainnet batch 890a4c02…</button>
-<div id="engines"></div>
-<div class="card"><h3>Try any mainnet tx hash (live Horizon, read-only)</h3>
-<input id="hash" value="15f44f03e25ffc5ff89ec68d7fe64fa9736d5dbc414ff784c8de9ce5579bc077">
+The independent recovery + reconciliation layer beside SDP, wallets, x402 facilitators and any payout app — they send, SettleBack recovers what failed or hung and reconciles the batch. No custody, no keys, unsigned XDR, human approval.</p>
+<p><span class="badge">60-second judge path</span> This page runs the <b>same core engines as the repo</b> (<code>src/index.mjs</code>) in your browser — no static explanations.</p>
+
+<div class="card"><h3>Demo60 — six engines on a real failed mainnet batch <span class="badge real">REAL mainnet data, live Horizon</span></h3>
+<button id="run">▶ Run demo60 — batch 890a4c02… (100 payments, nobody paid)</button>
+<pre id="demoout">Not run yet.</pre></div>
+
+<div class="card"><h3>Diagnose any mainnet tx hash — full diagnosis + unsigned recovery XDR <span class="badge real">REAL, live Horizon read-only</span></h3>
+<input id="hash" value="890a4c02557fc5dc57f16b18f132ae49d297154792a793d76ced785f1814efae">
 <button id="live">Diagnose live</button><pre id="liveout"></pre></div>
-<div class="card"><h3>Mass mode — 5,000 payout rows</h3>
-<button id="batch">Reconcile 5,000-row batch</button><pre id="batchout"></pre></div>
-<p class="sub">Pilot status, stated once: no external pilot yet. The pain evidence above is real mainnet data (12,000 tx scanned 23 Dec 2026, evidence/ in repo), not traction.</p>
-<script>
-const ENGINES=[
- ["1 · Failure Detector","Outcome: <b>failed_on_chain</b> (ledger 66142288, fee 10,000 stroops charged). Safe to plan recovery — not uncertain, not held."],
- ["2 · Root Cause Engine","100 payments decoded from result XDR: <b>97 healthy, 3 × op_no_destination</b> (ops #56, #74, #95). Stellar is atomic → <b>nobody was paid</b>. Memo: “claim your (HAX) airdrop”."],
- ["3 · Recovery Planner","Step 1–3: park claimable balances for the 3 missing accounts. Step 4: re-issue the 97 healthy payments as <b>one unsigned XDR</b> (memo preserved, consecutive sequences). Each step names its signer; a human reviews and signs in their own wallet."],
- ["4 · Duplicate Guard","Idempotency digest per payout (batch|destination|asset|amount|memo) reserved before signing. Already-settled or already-reserved rows are <b>BLOCKED</b> — retry/fee-bump branch can never double-pay."],
- ["5 · Payout Reconciler","Expected CSV vs ledger per row: settled / failed / stranded_claimable / duplicate / missing / memo-mismatch, plus summary counts for finance."],
- ["6 · Recovery Simulator","Plan simulated against current account state before anyone signs: <b>safeToSign = true</b> (claimable parks need no destination account; all 97 re-issues predicted to land)."],
- ["Receipt","status = <b>recovery_prepared_unsigned</b> · verify final ledger state after signing → reconciliation receipt closes the loop."]];
-const box=document.getElementById('engines');
-box.innerHTML=ENGINES.map(e=>`<div class="card eng"><h3>${e[0]}</h3><p>${e[1]}</p></div>`).join('');
-document.getElementById('run').onclick=()=>{[...box.children].forEach((c,i)=>setTimeout(()=>c.classList.add('on'),i*650));};
-document.getElementById('live').onclick=async()=>{
- const h=document.getElementById('hash').value.trim(),out=document.getElementById('liveout');
- out.textContent='fetching Horizon…';
- try{const r=await fetch('https://horizon.stellar.org/transactions/'+h);
-  if(!r.ok){out.textContent='Not found on Horizon → detector: uncertain_held. Do NOT retry until timebounds expire.';return;}
-  const t=await r.json();
-  out.textContent=`successful=${t.successful} ledger=${t.ledger} ops=${t.operation_count} fee_charged=${t.fee_charged} memo=${t.memo||'(none)'}\nsource=${t.source_account}\nFull per-op root cause + unsigned recovery XDR: npx settleback plan ${h}`;
- }catch(e){out.textContent='error: '+e.message;}};
-document.getElementById('batch').onclick=()=>{
- const t0=performance.now();const rows=[],on=new Map();let settled=0,failed=0,missing=0;
- for(let i=0;i<5000;i++){const d='G'+String(i).padStart(55,'A');rows.push(d);
-  if(i%5===0)on.set(d,'settled');else if(i%5===1)on.set(d,'failed');}
- for(const d of rows){const s=on.get(d);if(s==='settled')settled++;else if(s==='failed')failed++;else missing++;}
- document.getElementById('batchout').textContent=
-  `5,000 rows reconciled in ${(performance.now()-t0).toFixed(1)} ms (browser)\nsettled=${settled} failed=${failed} missing=${missing}\nRecovery grouped by root cause, chunked ≤100 ops/tx, Duplicate Guard across batches. CLI measured: 5,000 rows in ~78 ms (see README).`;};
+
+<div class="card"><h3>Mass mode — batch CSV through the core reconciler</h3>
+<p class="sub">Sample CSV + on-chain fixture are published in <code>examples/</code> (rows from the real batch above). Upload your own payout CSV (id,destination,asset,amount,memo) and optionally an on-chain JSON fixture ({onchain:[…],claimables:[…]}); without a fixture every row reconciles as missing/duplicate against an empty ledger window — labeled as such. The 5,000-row run is <span class="badge synth">SYNTHETIC rows</span> through the same core <code>analyzeBatch()</code>.</p>
+<button id="sample">Run published sample CSV</button>
+<button id="synth">Run synthetic 5,000-row CSV</button><br>
+<label>Operator CSV <input type="file" id="csvfile" accept=".csv" style="width:auto"></label>
+<label>On-chain JSON <input type="file" id="jsonfile" accept=".json" style="width:auto"></label>
+<button id="upload">Reconcile uploaded CSV</button>
+<pre id="batchout"></pre></div>
+
+<p class="sub">Pilot status, stated once: no external pilot yet. Pain evidence is real mainnet data (evidence/ in repo), not traction.</p>
+<script type="module">
+import { fetchTx, sequencesFor, fetchAccountStates, classifyTxStatus, diagnoseTx, recoveryPlan,
+  DuplicateGuard, guardPlan, simulatePlan, parseCsv, analyzeBatch, runFlow } from './src/index.mjs';
+const $ = id => document.getElementById(id);
+const BATCH_HASH = '890a4c02557fc5dc57f16b18f132ae49d297154792a793d76ced785f1814efae';
+async function fullRun(hash) {
+  const rec = await fetchTx(hash);
+  const diag = diagnoseTx(rec);
+  const accounts = [diag.source, ...diag.operations.map(o => o.destination).filter(Boolean)];
+  const [sequences, states] = await Promise.all([sequencesFor(accounts), fetchAccountStates(accounts)]);
+  const guard = new DuplicateGuard(null);
+  const flow = runFlow({ hash, record: rec, sequences, states, guard, onchainSettled: [] });
+  return { rec, diag, flow, guard };
+}
+$('run').onclick = async () => {
+  const out = $('demoout'); out.textContent = 'Fetching real batch from Horizon and running six engines…';
+  try {
+    const { rec, diag, flow, guard } = await fullRun(BATCH_HASH);
+    const plan = flow.plan;
+    // Duplicate Guard live proof: reserve first re-issue payment, re-check plan.
+    const firstPay = plan.steps.flatMap(s => s.payments || [])[0];
+    const reserved = firstPay ? guard.reserve(firstPay, 'demo-operator') : null;
+    const recheck = guardPlan(plan, [], guard);
+    out.textContent = [
+      `1 · Failure Detector: ${flow.detector.status} — ${flow.detector.detail}`,
+      `2 · Root Cause Engine: ${diag.operationCount} ops decoded, ${diag.healthyCount} healthy, failures ${JSON.stringify(diag.failureClasses)}, memo "${diag.memo}". ${diag.findings.map(f => f.detail).join(' ')}`,
+      `3 · Recovery Planner: ${plan.steps.length} unsigned steps — ` + plan.steps.map(s => `#${s.step} ${s.action} signer=${s.signer.slice(0,8)}… seq=${s.sequenceUsed ?? '-'} xdr=${s.xdr ? s.xdr.slice(0, 48) + '…' : 'none'}`).join(' | '),
+      `4 · Duplicate Guard: plan clear=${flow.guard.clear}; after reserving first re-issue payout (digest ${reserved?.digest.slice(0,16)}…), re-check clear=${recheck.clear}, blocked=${recheck.verdicts.filter(v => v.verdict !== 'clear').length} (same payout can never be sent twice, any batch).`,
+      `5 · Payout Reconciler: see Mass mode below — same core reconcile(), one-to-one matching.`,
+      `6 · Recovery Simulator: safeToSign=${flow.simulation?.safeToSign} — ` + (flow.simulation?.results.map(r => `#${r.step}:${r.predicted}`).join(' ') || 'not run'),
+      `Flow trace: ${flow.trace.map(t => t.node).join(' → ')}`,
+      `Receipt: status=${flow.receipt.status} · ledger=${rec.ledger} · fee_charged=${rec.fee_charged} stroops`,
+    ].join('\n\n');
+  } catch (e) { out.textContent = 'error: ' + e.message; }
+};
+$('live').onclick = async () => {
+  const h = $('hash').value.trim(), out = $('liveout');
+  out.textContent = 'fetching Horizon, diagnosing, planning…';
+  try {
+    const { diag, flow } = await fullRun(h);
+    out.textContent = [
+      `verdict=${diag.verdict} ledger=${diag.ledger} ops=${diag.operationCount} healthy=${diag.healthyCount} failed=${diag.failedCount}`,
+      `failureClasses=${JSON.stringify(diag.failureClasses)} memo=${diag.memo ?? '(none)'} source=${diag.source}`,
+      ...diag.operations.filter(o => o.class !== 'success').slice(0, 10).map(o => `op#${o.index} ${o.type} ${o.amount ?? ''} ${o.asset ?? ''} -> ${o.destination ?? ''} : ${o.class} (${o.resultCode})`),
+      `plan steps=${flow.plan.steps.length} guardClear=${flow.guard.clear} safeToSign=${flow.simulation?.safeToSign}`,
+      ...flow.plan.steps.map(s => `step ${s.step} ${s.action} signer=${s.signer} seq=${s.sequenceUsed ?? '-'}\nunsigned XDR: ${s.xdr ?? ('none — ' + (s.blocked || 'operator action'))}`),
+      `receipt=${flow.receipt.status}`,
+    ].join('\n');
+  } catch (e) {
+    const det = classifyTxStatus({ record: null });
+    out.textContent = `Not diagnosed (${e.message}). Detector on missing record: ${det.status} — ${det.detail}`;
+  }
+};
+function showBatch(label, rows, onchain, claimables) {
+  const r = analyzeBatch(rows, onchain, claimables, []);
+  $('batchout').textContent = [
+    `${label}: ${rows.length} rows through core analyzeBatch() in ${r.performance.elapsedMs} ms`,
+    `summary=${JSON.stringify(r.summary)} rootCauses=${JSON.stringify(r.rootCauses)}`,
+    `intraDuplicates=${r.intraDuplicates.length} blockedDuplicates=${r.recovery.blockedDuplicates} rowsNeedingRecovery=${r.recovery.rowsNeedingRecovery}`,
+    `planGroups=${JSON.stringify(r.recovery.planGroups.map(g => ({ action: g.action, rows: g.rows, txs: g.transactionsNeeded })))}`,
+    ...r.rows.slice(0, 8).map(x => `${x.id} ${x.destination.slice(0,8)}… ${x.amount} ${x.asset} -> ${x.status}`),
+  ].join('\n');
+}
+$('sample').onclick = async () => {
+  $('batchout').textContent = 'loading published examples/batch.csv + onchain-fixture.json…';
+  const [csv, fx] = await Promise.all([
+    fetch('examples/batch.csv').then(r => r.text()),
+    fetch('examples/onchain-fixture.json').then(r => r.json())]);
+  showBatch('REAL sample CSV (examples/batch.csv)', parseCsv(csv), fx.onchain || [], fx.claimables || []);
+};
+$('synth').onclick = () => {
+  const lines = ['id,destination,asset,amount,memo']; const onchain = [];
+  for (let i = 0; i < 5000; i++) {
+    const d = 'G' + String(i).padStart(55, 'A');
+    lines.push(`pay-${i},${d},XLM,10,m${i}`);
+    if (i % 5 === 0) onchain.push({ destination: d, asset: 'XLM', amount: '10', hash: 'h' + i, successful: true, memo: 'm' + i });
+    else if (i % 5 === 1) onchain.push({ destination: d, asset: 'XLM', amount: '10', hash: 'h' + i, successful: false });
+  }
+  showBatch('SYNTHETIC 5,000-row CSV (generated in browser, core reconciler)', parseCsv(lines.join('\n')), onchain, []);
+};
+$('upload').onclick = async () => {
+  const cf = $('csvfile').files[0];
+  if (!cf) { $('batchout').textContent = 'Choose an operator CSV first.'; return; }
+  const rows = parseCsv(await cf.text());
+  let onchain = [], claimables = [], label = `OPERATOR CSV ${cf.name} vs EMPTY ledger window (no fixture uploaded)`;
+  const jf = $('jsonfile').files[0];
+  if (jf) { const fx = JSON.parse(await jf.text()); onchain = fx.onchain || []; claimables = fx.claimables || [];
+    label = `OPERATOR CSV ${cf.name} vs uploaded on-chain fixture ${jf.name}`; }
+  showBatch(label, rows, onchain, claimables);
+};
+if (location.hash.includes('autorun')) { (async () => { await $('run').onclick(); await $('sample').onclick(); $('synth').onclick(); await $('live').onclick(); document.title = 'AUTORUN-DONE'; })(); }
 </script></body></html>
