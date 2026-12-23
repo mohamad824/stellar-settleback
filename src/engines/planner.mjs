@@ -4,18 +4,20 @@
 // their own offset, so >100-payment plans stay consecutive (23 Dec review).
 import * as S from '@stellar/stellar-sdk';
 import { NETWORK } from '../horizon.mjs';
+import { simulatePlan } from './simulator.mjs';
+import { guardPlan } from './guard.mjs';
 export function assetFromLabel(label) {
   if (!label || label === 'XLM') return S.Asset.native();
   const [code, issuer] = label.split(':'); return new S.Asset(code, issuer);
 }
-export function buildUnsigned({ source, sequence, operations, memo }) {
+export function buildUnsigned({ source, sequence, operations, memo, networkPassphrase = NETWORK }) {
   let b = new S.TransactionBuilder(new S.Account(source, sequence),
-    { fee: String(100 * operations.length), networkPassphrase: NETWORK });
+    { fee: String(100 * operations.length), networkPassphrase });
   for (const op of operations) b = b.addOperation(op);
   if (memo) b = b.addMemo(S.Memo.text(String(memo).slice(0, 28)));
   return b.setTimeout(7 * 24 * 3600).build().toEnvelope().toXDR('base64');
 }
-export function recoveryPlan(diag, { sequences = {} } = {}) {
+export function recoveryPlan(diag, { sequences = {}, networkPassphrase = NETWORK } = {}) {
   const steps = []; let n = 0;
   const step = s => steps.push({ step: ++n, requiresHumanApproval: true, signed: false, ...s });
   const offset = {};
@@ -49,14 +51,14 @@ export function recoveryPlan(diag, { sequences = {} } = {}) {
         signer: o.destination, signerRole: 'recipient',
         why: `${o.destination} must ${o.class === 'op_no_trust' ? 'add a trustline for' : 'raise its limit on'} ${o.asset} before the payment can land. Only the recipient can sign this.`,
         fallback: 'If the recipient cannot act, the sender can instead park the funds as a claimable balance so value is reserved and claimable later.' },
-        seq => buildUnsigned({ source: o.destination, sequence: seq, operations: [S.Operation.changeTrust({ asset: assetFromLabel(o.asset) })] }));
+        seq => buildUnsigned({ networkPassphrase,  source: o.destination, sequence: seq, operations: [S.Operation.changeTrust({ asset: assetFromLabel(o.asset) })] }));
     } else if (o.class === 'op_no_destination') {
       const total = claimableTotals.get(`${o.destination}:${o.asset}`);
       const parkAmount = fmt(total.stroops);
       emit({ action: 'sender_parks_claimable_for_missing_account', signer: diag.source, signerRole: 'sender/operator',
         payments: [{ destination: o.destination, asset: o.asset, amount: parkAmount, memo: diag.memo ?? '' }],
         why: `${o.destination} does not exist on-chain. A claimable balance reserves ${parkAmount} ${o.asset} (aggregated from ${total.count} failed payment(s)) for that address without needing the account to exist yet; the recipient claims after creating the account. (For XLM, createAccount with >=1 XLM is the alternative.)` },
-        seq => buildUnsigned({ source: diag.source, sequence: seq, memo: diag.memo,
+        seq => buildUnsigned({ networkPassphrase,  source: diag.source, sequence: seq, memo: diag.memo,
           operations: [S.Operation.createClaimableBalance({ asset: assetFromLabel(o.asset), amount: parkAmount,
             claimants: [new S.Claimant(o.destination, S.Claimant.predicateUnconditional())] })] }));
     } else if (o.class === 'op_underfunded') {
@@ -70,10 +72,10 @@ export function recoveryPlan(diag, { sequences = {} } = {}) {
     emit({ action: 'sender_reissues_payments', signer: diag.source, signerRole: 'sender/operator',
       why: `Re-issues ${chunk.length} payment(s) from the failed transaction (${healthyPays.length} healthy-but-rolled-back, ${failed.filter(o => o.type === 'payment' && o.class !== 'op_no_destination').length} previously failed) after recipient prerequisites above are signed. Original memo preserved. Verify no duplicate settlement in reconciliation before signing.`,
       payments: chunk.map(o => ({ destination: o.destination, asset: o.asset, amount: o.amount, memo: diag.memo ?? '' })) },
-      seq => buildUnsigned({ source: diag.source, sequence: seq, memo: diag.memo,
+      seq => buildUnsigned({ networkPassphrase,  source: diag.source, sequence: seq, memo: diag.memo,
         operations: chunk.map(o => S.Operation.payment({ destination: o.destination, asset: assetFromLabel(o.asset), amount: o.amount })) }));
   }
-  return { hash: diag.hash, memo: diag.memo ?? '', generatedFrom: 'mainnet Horizon read-only diagnosis',
+  return { hash: diag.hash, memo: diag.memo ?? '', networkPassphrase, generatedFrom: 'mainnet Horizon read-only diagnosis',
     custody: 'none — SettleBack never holds keys and never submits; each XDR is unsigned and must be reviewed + signed by the named signer', steps };
 }
 export function reportMarkdown(diag, plan) {
@@ -111,5 +113,17 @@ export function validatePlanSequences(plan, currentSequences, diag = null) {
   }
   return { fresh: stale.length === 0, stale,
     warning: stale.length ? `DO NOT SIGN: ${stale.length} step(s) stale. Rebuild the plan against current sequences first.` : 'All step sequences match current account sequences.',
-    rebuiltPlan: stale.length && diag ? recoveryPlan(diag, { sequences: currentSequences }) : null };
+    rebuiltPlan: stale.length && diag ? recoveryPlan(diag, { sequences: currentSequences, networkPassphrase: plan.networkPassphrase }) : null };
+}
+
+// Final gate immediately before signing: fresh sequences + current account
+// conditions (simulator) + duplicate guard, in one operator verdict.
+export function verifyBeforeSigning(plan, { currentSequences = {}, states = {}, guard = null, onchainSettled = [], diag = null } = {}) {
+  const seq = validatePlanSequences(plan, currentSequences, diag);
+  const sim = simulatePlan(plan, states);
+  const guardVerdict = guardPlan(plan, onchainSettled, guard);
+  const ok = seq.fresh && sim.safeToSign && guardVerdict.clear;
+  return { ok, sign: ok, sequences: seq, simulation: sim, guard: guardVerdict,
+    warning: ok ? 'Fresh sequences, current conditions simulated safe, guard clear — operator may sign.'
+      : `DO NOT SIGN: ${[!seq.fresh && 'stale sequence', !sim.safeToSign && 'simulation unsafe', !guardVerdict.clear && 'guard not clear'].filter(Boolean).join(', ')}.` };
 }

@@ -1,0 +1,26 @@
+{
+  "date": "2026-12-23",
+  "scenarios": 1450,
+  "pass": 1450,
+  "fail": 0,
+  "byFamily": {
+    "guard": {
+      "total": 400,
+      "pass": 400
+    },
+    "reconcile": {
+      "total": 600,
+      "pass": 600
+    },
+    "planner": {
+      "total": 300,
+      "pass": 300
+    },
+    "simulator": {
+      "total": 150,
+      "pass": 150
+    }
+  },
+  "failures": [],
+  "note": "Deterministic seeded synthetic scenarios against core engines; not mainnet traction. Published as-is including failures."
+}

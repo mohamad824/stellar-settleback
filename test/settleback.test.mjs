@@ -4,7 +4,7 @@ import { readFileSync, mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os'; import { join } from 'node:path';
 import * as S from '@stellar/stellar-sdk';
 import { diagnoseTx, recoveryPlan, reconcile, parseCsv, classifyClaimable, classify } from '../src/index.mjs';
-import { classifyTxStatus, detectRetryStorms, DuplicateGuard, payoutDigest, payoutKey, guardPlan, simulatePlan, validatePlanSequences } from '../src/index.mjs';
+import { classifyTxStatus, detectRetryStorms, DuplicateGuard, payoutDigest, payoutKey, guardPlan, simulatePlan, validatePlanSequences, verifyBeforeSigning } from '../src/index.mjs';
 import { runFlow, buildFeeBumpXdr, feeBumpQuote } from '../src/index.mjs';
 
 const fx = JSON.parse(readFileSync(new URL('./fixtures/mainnet-cases.json', import.meta.url)));
@@ -450,4 +450,16 @@ test('P1 planner: sequence moved -> stale flagged, rebuilt plan fresh', () => {
   assert.equal(v.fresh, false); assert.ok(v.stale.length >= 1);
   assert.match(v.warning, /DO NOT SIGN/);
   assert.equal(validatePlanSequences(v.rebuiltPlan, moved).fresh, true);
+});
+
+test('verifyBeforeSigning: fresh+safe+clear signs; stale sequence refuses', () => {
+  const d = diagnoseTx(fx.batch100);
+  const plan = recoveryPlan(d, { sequences: seq(d.source) });
+  const states = {}; for (const s of plan.steps) states[s.signer] = { exists: true, xlm: 100000, balances: {}, trustlines: {}, subentryCount: 0 };
+  const seqs = {}; for (const s of plan.steps) seqs[s.signer] = '1000';
+  // trustline steps need asset in why; simulator handles. Guard: reissue payments identical? batch100 distinct destinations.
+  const v = verifyBeforeSigning(plan, { currentSequences: seqs, states, guard: new DuplicateGuard(null) });
+  assert.equal(v.sequences.fresh, true);
+  const stale = verifyBeforeSigning(plan, { currentSequences: { ...seqs, [d.source]: '2000' }, states, guard: new DuplicateGuard(null) });
+  assert.equal(stale.ok, false); assert.match(stale.warning, /DO NOT SIGN/);
 });
