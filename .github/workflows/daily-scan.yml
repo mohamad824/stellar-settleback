@@ -1,0 +1,57 @@
+name: Daily payout-failure scan (operator-run)
+# Operator-run evidence the engines run daily on live mainnet state.
+# Read-only Horizon scan, no keys, no funds. Not user traction,
+# not a customer pilot, not independent validation.
+# Results publish to the `daily-scan` branch.
+on:
+  schedule:
+    - cron: "47 2 * * *" # 09:47 WIB
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: daily-scan
+  cancel-in-progress: false
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.13.0'
+      - run: npm ci
+      - name: Seed scan history from daily-scan branch
+        run: |
+          mkdir -p data
+          if git ls-remote --exit-code --heads origin daily-scan >/dev/null 2>&1; then
+            git fetch origin daily-scan
+            git show origin/daily-scan:data/daily-scan-history.json > data/daily-scan-history.json || true
+          fi
+      - run: node scripts/daily-scan.mjs 25
+      - name: Publish scan result to daily-scan branch
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          mkdir -p /tmp/scan-out/data /tmp/scan-out/docs
+          cp data/daily-scan.json data/daily-scan-history.json /tmp/scan-out/data/
+          cp docs/daily-scan.md /tmp/scan-out/docs/
+          if git ls-remote --exit-code --heads origin daily-scan >/dev/null 2>&1; then
+            git fetch origin daily-scan
+            git checkout -B daily-scan origin/daily-scan
+          else
+            git checkout --orphan daily-scan
+            git rm -rf . >/dev/null 2>&1 || true
+          fi
+          mkdir -p data docs
+          cp /tmp/scan-out/data/daily-scan.json /tmp/scan-out/data/daily-scan-history.json data/
+          cp /tmp/scan-out/docs/daily-scan.md docs/
+          git add data/daily-scan.json data/daily-scan-history.json docs/daily-scan.md
+          if git diff --cached --quiet; then
+            echo "No scan changes to commit."
+          else
+            git commit -m "data: daily operator-run payout-failure scan $(date -u +%F)"
+            git push origin daily-scan
+          fi

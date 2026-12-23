@@ -20,9 +20,12 @@ Anything not listed here is not claimed.
 | Fresh scan: 12,000 mainnet tx / ~3 min, 4,686 failed (39.05%), payout classes itemized | `evidence/scan-2026-12-23.json` + `evidence/README.md` (bot-slippage scope stated honestly) |
 | Retry storm case: same 40 XLM op_underfunded payment 31× in ~3 min | source `GC735RCO…`, e.g. tx `a198a353…`; `evidence/README.md` |
 | Flowchart implemented as state machine, all branches tested | `src/flow.mjs runFlow`; 4 flow tests (failed, uncertain+fee-bump, uncertain→escalate, success) |
-| 52 automated tests pass; CI on every push | `npm test`; `.github/workflows/ci.yml` |
+| 55 automated tests pass (+1 Postgres integration in CI); CI on every push | `npm test`; `.github/workflows/ci.yml` |
 | No custody, no keys, no submission anywhere in code | grep: no `sign(`, no secret keys, Horizon GET only |
-| No independent validation / no customer pilot / no traction | stated once in README + demo + BUIDL draft; evidence is mainnet pain data, not users; outreach drafts prepared, not sent (docs/pilot-validation-outreach.md) |
+| No independent validation / no customer pilot / no traction | stated once in README + demo + BUIDL draft; evidence is mainnet pain data, not users; outreach skipped by owner — answered with self-serve mechanisms instead (below), which do not change the zero |
+| Self-serve pilot kit: one command, public mainnet batch or operator's own CSV/hash, diagnosis + unsigned plan + reconciliation receipt, honest operator-run label | `scripts/pilot-kit.mjs`, `npm run pilot`, CLI `settleback pilot`; offline regression in `test/pilot-validation.test.mjs`; live run 23 Dec 2026 (100 ops, 4 unsigned steps) |
+| One-command evidence reproduction + reviewer checklist + evidence page | `scripts/reproduce.mjs` (`npm run reproduce`, `--full` adds real PostgreSQL/multi-server/testnet), `docs/VALIDATION.md`, `evidence.html`; offline tier 4/4 pass 23 Dec 2026 — reproduction is not validation |
+| Daily operator-run payout-failure scan: 5,000 mainnet tx/day, payout classes separated from bot slippage, published to `daily-scan` branch | `scripts/daily-scan.mjs`, `.github/workflows/daily-scan.yml` (09:47 WIB); first local run 23 Dec 2026: 5,000 scanned, 719 failed, 263 payout-relevant — operator-run, not traction |
 | Not an SDP replacement; independent layer beside SDP/wallets/x402 | README positioning + differentiation table |
 | Claimable parking aggregates amounts per destination+asset (5+7=12, nothing dropped) | `src/engines/planner.mjs`; P0 regression |
 | Sequence re-validation before signing: moved sequence = stale, DO NOT SIGN, rebuilt plan | `validatePlanSequences`; P1 regression |

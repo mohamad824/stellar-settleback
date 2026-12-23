@@ -9,7 +9,10 @@
   "scripts": {
     "test": "node --test",
     "demo": "node -e \"console.log('Open demo/index.html or the GitHub Pages demo60 link in README')\"",
-    "test:postgres": "node --test test/postgres.integration.test.mjs"
+    "test:postgres": "node --test test/postgres.integration.test.mjs",
+    "pilot": "node scripts/pilot-kit.mjs",
+    "reproduce": "node scripts/reproduce.mjs",
+    "daily-scan": "node scripts/daily-scan.mjs"
   },
   "engines": {
     "node": ">=22.13.0"
