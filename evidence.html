@@ -8,14 +8,14 @@ code{background:#f0f0f0;padding:.1em .35em;border-radius:4px} .honest{border-lef
 <p class="honest"><strong>Honest status:</strong> no customer pilot and no independent
 validation exist yet. Everything below is operator-run mechanism and reproducible
 evidence — not traction, not pilot users, not a third-party audit. The benchmark is
-synthetic; the testnet proof shows the non-custodial flow only.</p>
+synthetic; the testnet proof shows the non-custodial flow only. Tests and CI pass, but independent reviewer reproduction has not happened yet. The daily scan has exactly one successful workflow result so far; multi-day consistency is not yet proven.</p>
 <h2>Reproduce everything in one command</h2>
 <pre><code>git clone https://github.com/mohamad824/stellar-settleback
 cd stellar-settleback &amp;&amp; npm ci
 npm run reproduce            # offline: tests, benchmark, pilot kit, evidence inventory
 npm run reproduce -- --full  # + real PostgreSQL, multi-server sim, testnet proof</code></pre>
 <h2>Self-serve pilot kit</h2>
-<pre><code>npm run pilot   # public mainnet batch case → diagnosis, unsigned recovery plan, receipt
+<pre><code>npm run pilot   # public mainnet batch case → diagnosis, reservePlan + verifyBeforeSigning final gate, receipt (XDR is DRAFT — DO NOT SIGN unless the gate passes)
 node scripts/pilot-kit.mjs --csv my.csv --account G...   # your own batch, read-only</code></pre>
 <h2>Evidence</h2>
 <ul>

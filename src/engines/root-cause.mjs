@@ -42,6 +42,40 @@ export const EXPLAIN = {
   success:'Operation would have succeeded, but Stellar transactions are atomic: one failed operation rolls back every operation in the transaction.',
   unknown:'Unclassified result code; raw code preserved for manual review.',
 };
+// Failure family by RAW result code prefix (23 Dec 2026 correction):
+// op_underfunded alone mixes payout failures with trading-offer failures
+// (manageSellOfferUnderfunded / manageBuyOfferUnderfunded are trading, not
+// payout pain). Payout-relevant counts must filter by family first.
+export function failureFamily(rawCode = '') {
+  if (/^pathPayment/.test(rawCode)) return 'path_payment';
+  if (/^payment/.test(rawCode)) return 'payment';
+  if (/^createAccount/.test(rawCode)) return 'create_account';
+  if (/^(manageSellOffer|manageBuyOffer|createPassiveSellOffer)/.test(rawCode)) return 'trading_offer';
+  if (/^(createClaimableBalance|claimClaimableBalance)/.test(rawCode)) return 'claimable';
+  if (/^changeTrust/.test(rawCode)) return 'trustline';
+  if (/^invokeHostFunction/.test(rawCode)) return 'contract';
+  return 'other';
+}
+export const PAYOUT_FAMILIES = ['payment', 'path_payment', 'create_account'];
+export const PAYOUT_CLASSES = ['op_underfunded', 'op_no_destination', 'op_no_trust', 'op_line_full', 'op_not_authorized'];
+export const PAYOUT_DEFINITION = 'payout-relevant = raw result codes in the payment, path-payment, or create-account families whose class is op_underfunded, op_no_destination, op_no_trust, op_line_full, or op_not_authorized; trading-offer failures (manageSellOffer*/manageBuyOffer*/createPassiveSellOffer*), claimable/trustline/contract failures, and slippage guards (op_under_destmin/op_over_sendmax/op_too_few_offers) are excluded';
+export function isPayoutRelevantRaw(rawCode) {
+  return PAYOUT_FAMILIES.includes(failureFamily(rawCode)) && PAYOUT_CLASSES.includes(classify(rawCode));
+}
+// Filtered payout breakdown from a raw-code histogram {rawCode: count}.
+export function payoutBreakdown(byRaw = {}) {
+  const byClass = Object.fromEntries(PAYOUT_CLASSES.map(c => [c, 0]));
+  const byFamily = {}; let total = 0;
+  for (const [raw, n] of Object.entries(byRaw)) {
+    const fam = failureFamily(raw);
+    byFamily[fam] = (byFamily[fam] || 0) + n;
+    if (isPayoutRelevantRaw(raw)) { byClass[classify(raw)] += n; total += n; }
+  }
+  return { definition: PAYOUT_DEFINITION, byClass, total, byFamily,
+    tradingOfferFailures: byFamily.trading_offer || 0,
+    tradingOfferUnderfunded: (byRaw.manageSellOfferUnderfunded || 0) + (byRaw.manageBuyOfferUnderfunded || 0) +
+      (byRaw.createPassiveSellOfferUnderfunded || 0) };
+}
 export function classify(rawCode) {
   if (/Success$/.test(rawCode)) return 'success';
   if (CLASS[rawCode]) return CLASS[rawCode];
@@ -131,14 +165,17 @@ export async function scanRecent({ pages = 10, fetchFn = fetch } = {}) {
     for (const t of recs) if (!t.successful) failed.push(t);
     url = j._links.next.href;
   }
-  const byClass = {}, byRaw = {}; let paymentFamilyFailures = 0;
+  const byClass = {}, byRaw = {}, byFamily = {}; let paymentFamilyFailures = 0;
   for (const t of failed) { try {
     const d = diagnoseTx(t);
     for (const o of d.operations) if (o.class !== 'success') {
       byClass[o.class] = (byClass[o.class] || 0) + 1;
       byRaw[o.resultCode] = (byRaw[o.resultCode] || 0) + 1;
-      if (/payment/i.test(o.type)) paymentFamilyFailures++;
+      const fam = failureFamily(o.resultCode);
+      byFamily[fam] = (byFamily[fam] || 0) + 1;
+      if (fam === 'payment' || fam === 'path_payment') paymentFamilyFailures++;
     } } catch { /* undecodable record skipped, counted in scanned */ } }
   return { scanned, failedTransactions: failed.length, failureRate: scanned ? +(failed.length / scanned).toFixed(4) : 0,
-    ledgerRange: [last, first], timeRange: [lastT, firstT], failureClasses: byClass, rawCodes: byRaw, paymentFamilyFailures };
+    ledgerRange: [last, first], timeRange: [lastT, firstT], failureClasses: byClass, rawCodes: byRaw,
+    failureFamilies: byFamily, payout: payoutBreakdown(byRaw), paymentFamilyFailures };
 }

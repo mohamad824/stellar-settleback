@@ -3,7 +3,7 @@
 // not a replacement for SDP. Individual + mass scope, same six engines.
 export { HORIZON, NETWORK, fetchTx, fetchAccount, sequencesFor, fetchAccountStates } from './horizon.mjs';
 export { classifyTxStatus, detectTx, detectRetryStorms } from './engines/detector.mjs';
-export { classify, EXPLAIN, decodeResultCodes, diagnoseTx, scanRecent } from './engines/root-cause.mjs';
+export { classify, failureFamily, isPayoutRelevantRaw, payoutBreakdown, PAYOUT_FAMILIES, PAYOUT_CLASSES, PAYOUT_DEFINITION, EXPLAIN, decodeResultCodes, diagnoseTx, scanRecent } from './engines/root-cause.mjs';
 export { recoveryPlan, reportMarkdown, buildUnsigned, assetFromLabel, validatePlanSequences, verifyBeforeSigning } from './engines/planner.mjs';
 export { payoutDigest, payoutKey, DuplicateGuard, MemoryGuardStore, FileGuardStore, guardPlan, reservePlan, planPayouts } from './engines/guard.mjs';
 // Shared transactional stores live outside this browser-safe entry:

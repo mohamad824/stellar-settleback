@@ -10,10 +10,15 @@ read-only against Horizon mainnet. Raw output: `scan-2026-12-23.json`.
 Honest scope of this number: most mainnet failures are trading bots
 (`op_under_destmin` 1,904 + `op_over_sendmax` 1,877 path-payment slippage guards,
 `op_offer_not_found` 475). That is not payout pain and we do not claim it is.
-The payout-relevant classes in the same 3 minutes: `op_underfunded` 437,
-`op_no_destination` 46, `op_no_trust` 7, `op_line_full` 16, `op_not_authorized` 12 —
-every one is a payment that did not land and whose operator must diagnose,
-decide, and recover without double-paying.
+Payout-relevant failures in the same 3 minutes, filtered by raw result-code
+family (payment / path-payment / create-account only; trading-offer,
+claimable, trustline, contract and slippage codes excluded):
+`op_underfunded` 187, `op_no_destination` 46, `op_no_trust` 4,
+`op_line_full` 14, `op_not_authorized` 12 — **263 total**. Correction
+(23 Dec 2026): earlier surfaces quoted the unfiltered class totals
+(`op_underfunded` 437 etc.) as payout-relevant; 250 of those 437 were
+`manageSellOfferUnderfunded`/`manageBuyOfferUnderfunded` trading failures.
+The filtered numbers above replace them.
 
 ## Diagnosed real cases (fixtures in `test/fixtures/mainnet-cases.json`)
 

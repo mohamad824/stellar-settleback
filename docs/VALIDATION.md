@@ -7,7 +7,10 @@ by a stranger in one command, and the pilot kit runs read-only against an
 operator's own data. Running these is reproduction / self-serve usage —
 operator-run, **not traction, not a pilot user, not validation**. Validation
 happens when an independent reviewer publishes where results disagree with
-the claims in [`CLAIMS.md`](../CLAIMS.md).
+the claims in [`CLAIMS.md`](../CLAIMS.md). The test suite and CI pass, but
+independent reviewer reproduction has not happened yet. The daily scan has
+exactly one successful workflow result so far; multi-day consistency is
+not yet proven.
 
 ## One-command reproduction
 
@@ -32,8 +35,13 @@ node scripts/pilot-kit.mjs --hash <your-failed-tx>       # your own failed trans
 ```
 
 Output: `pilot-out/receipt.md` + `receipt.json` — per-op diagnosis, unsigned
-recovery plan per signer, reconciliation summary, and the Horizon link to
-check every number yourself. Read-only; no keys, no custody, no submission.
+recovery plan per signer, the final-gate verdict (`reservePlan` binds every
+payout to an anti-duplicate reservation in `pilot-out/guard-state.json`, then
+`verifyBeforeSigning` re-checks sequence freshness against sequences
+re-fetched after reserving; XDR is labelled DRAFT — DO NOT SIGN unless the
+gate passes, and offline XDR is always DRAFT), reconciliation summary, and
+the Horizon link to check every number yourself. Read-only against Horizon;
+no keys, no custody, no submission.
 If the diagnosis disagrees with what actually happened in your batch, that
 disagreement is the most valuable output — please open an issue with it.
 
