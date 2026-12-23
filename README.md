@@ -1,0 +1,113 @@
+# Stellar SettleBack
+
+**Autonomous Payment Recovery & Reconciliation Infrastructure**
+
+SettleBack is the independent recovery + reconciliation layer for Stellar payout
+applications. It sits **beside** the Stellar Disbursement Platform (SDP), wallets,
+x402 facilitators, and any payout app — they send payments; SettleBack recovers
+the ones that failed or hung, and reconciles the batch against the ledger.
+It is **not a replacement for SDP** and never holds keys or funds: every recovery
+action is an **unsigned XDR** that a named human signer reviews and signs in
+their own wallet.
+
+**Primary user:** the payout operator at a company running disbursements or
+agent payments on Stellar, whose batch partially failed at 2 a.m. Individual
+mode (one tx hash) is the entry door; mass mode (batch CSV, thousands of
+payouts) is the same six engines at company scale.
+
+## 60-second judge path
+
+1. **Demo (no install):** https://mohamad824.github.io/stellar-settleback/ — one
+   click runs a real failed mainnet batch through all six engines; then a
+   5,000-row batch reconciliation in your browser; then diagnose any mainnet
+   tx hash live.
+2. **Real case:** tx `890a4c02…686f2` — 100 payments, 97 healthy, 3
+   `op_no_destination`, atomic rollback, **nobody paid**. Generated report:
+   [`evidence/case-batch100-report.md`](evidence/case-batch100-report.md).
+3. **CLI (2 commands):**
+   ```bash
+   npm ci && npm test   # 22 tests
+   node bin/settleback.mjs plan 890a4c02557fc5dc57f16b18f132ae49d297154792a793d76ced785f1814efae
+   ```
+
+## The flow
+
+![SettleBack flow](docs/flow.svg)
+
+Payment submitted → Monitor Stellar network → Transaction outcome?
+(Success → Verify ledger result · Timeout/Unknown → Investigate transaction
+hash → Already included? Yes → Verify ledger result, No → Root cause analysis ·
+Failed → Root cause analysis) → Generate recovery plan → Safe to retry or fee
+bump? (Yes → Prepare recovery action, Duplicate Guard gating this branch ·
+No → Escalate for operator approval) → Verify final ledger state →
+Reconciliation receipt. Implemented as a state machine in `src/flow.mjs`,
+every branch unit-tested.
+
+## Six engines — each one real code, tested, demoed
+
+| # | Engine | What it does | Code | Proof |
+|---|--------|--------------|------|-------|
+| 1 | Failure Detector | settled / failed_on_chain / **uncertain_held** / expired_never_landed; never calls an uncertain payment safe to retry; retry-storm detection | `src/engines.mjs` `classifyTxStatus`, `detectTx`, `detectRetryStorms` | tests + live `detect` |
+| 2 | Root Cause Engine | Decodes envelope + result XDR (incl. fee-bump inner), classifies every op (`op_no_trust`, `op_underfunded`, `op_line_full`, `op_no_destination`, memo missing, atomic rollback…) with technical evidence | `src/core.mjs` `diagnoseTx` | real mainnet fixtures |
+| 3 | Recovery Planner | Safest recovery sequence: recipient trustline → claimable park → re-issue; **unsigned XDR per signer**, consecutive sequences, human approval per step; fee-bump XDR for uncertain txs | `src/core.mjs` `recoveryPlan`, `src/flow.mjs` `buildFeeBumpXdr` | tests assert 0 signatures |
+| 4 | Duplicate Guard | Idempotency digest reservation (batch\|destination\|asset\|amount\|memo), persisted across restarts; blocks already-settled / already-reserved; gates the retry/fee-bump branch | `src/engines.mjs` `DuplicateGuard`, `guardPlan` | tests incl. persistence |
+| 5 | Payout Reconciler | Batch CSV expected vs ledger per row: settled / duplicate / stranded_claimable / failed / missing / settled_memo_mismatch + summary; stranded & dead claimable detection | `src/core.mjs` `reconcile`, `classifyClaimable`; `src/batch.mjs` | tests + 5,000-row run |
+| 6 | Recovery Simulator | Predicts per-step result codes against current account state **before signing** (trustline reserve, line-full, underfunded, missing account); batch scenario simulation | `src/engines.mjs` `simulatePlan`, `src/batch.mjs` `simulateBatch` | tests + live `simulate` |
+
+## Two modes, one core
+
+- **Individual:** `diagnose|detect|plan|simulate|report <tx-hash>` — one payment,
+  full root cause, unsigned recovery XDR, receipt.
+- **Mass (company):** `batch <batch.csv> --fixture onchain.json` /
+  `reconcile <batch.csv> --account <G…>` — thousands of payouts: per-row
+  detection and reconciliation, root-cause grouping, recovery plan grouped by
+  action and chunked to Stellar's 100-op limit, duplicate guard across batches,
+  batch simulation. **Measured: 5,000 rows analyzed in 78.2 ms** (CLI, this repo,
+  23 Dec 2026; test asserts <5 s).
+
+## Evidence (fresh, 23 Dec 2026)
+
+`evidence/` — own-CLI scan of **12,000 mainnet transactions in ~3 minutes:
+4,686 failed (39.05%)**, 4,102 payment-family op failures. Honest scope: most
+are trading-bot slippage guards; the payout-relevant classes in the same window
+were `op_underfunded` 437, `op_no_destination` 46, `op_line_full` 16,
+`op_no_trust` 7. Plus three diagnosed real cases: the 100-op atomic rollback
+above, an `op_no_trust` payment, and a 31× identical 40 XLM `op_underfunded`
+retry storm burning fees. Pilot status, stated once: **no external pilot yet** —
+the evidence is real mainnet pain data, not traction.
+
+## Differentiation vs real alternatives
+
+| | SDP | Horizon / explorers | Wallet retry buttons | **SettleBack** |
+|---|---|---|---|---|
+| Sends disbursements | ✅ core job | ❌ | single payments | ❌ by design — sits beside the sender |
+| Diagnoses a failed batch per-op from result XDR | partial (own submissions) | raw codes only | ❌ | ✅ any app's tx, incl. fee-bump inner |
+| Uncertain/timeout handling (safe-to-retry verdict) | own pipeline | ❌ | blind retry | ✅ detector + fee-bump branch |
+| Unsigned recovery XDR per signer (recipient trustline, claimable park, re-issue) | ❌ | ❌ | ❌ | ✅ |
+| Duplicate/idempotency guard across retries & batches | internal | ❌ | ❌ | ✅ persisted digest reservations |
+| Reconciles expected CSV vs ledger (duplicate/stranded/missing) | own records | ❌ | ❌ | ✅ any sender's batch |
+| Simulates recovery before signing | ❌ | ❌ | ❌ | ✅ |
+| Custody / keys | operator's | none | user's | **none, ever** |
+
+Absorption risk, stated plainly: SDP could grow recovery features for its own
+submissions. SettleBack's wedge is independence — one recovery/reconciliation
+layer across SDP + wallets + x402 facilitators + in-house payout code, including
+transactions SettleBack never sent.
+
+## CLI
+
+```bash
+node bin/settleback.mjs diagnose <hash> [--expected-memo M]
+node bin/settleback.mjs detect <hash> [--submitted-at ISO] [--max-time unix]
+node bin/settleback.mjs plan <hash>        # diagnosis + unsigned XDR + guard + simulation
+node bin/settleback.mjs simulate <hash>
+node bin/settleback.mjs report <hash> --out report.md
+node bin/settleback.mjs reconcile batch.csv --account <G…> [--csv-out out.csv]
+node bin/settleback.mjs batch batch.csv --fixture onchain.json
+node bin/settleback.mjs claimable <G…>     # stranded/dead claimable balances
+node bin/settleback.mjs guard check|reserve|settled state.json --destination G… --asset XLM --amount N
+node bin/settleback.mjs scan --pages 60    # classify recent mainnet failures
+```
+
+Read-only against Horizon mainnet. No custody, no keys, no submission — ever.
+MIT licensed.

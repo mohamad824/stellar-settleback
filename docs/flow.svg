@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="980" height="640" viewBox="0 0 980 640" font-family="system-ui,sans-serif">
+<rect width="980" height="640" fill="#0b1220"/>
+<text x="40" y="44" fill="#fff" font-size="24" font-weight="700">Stellar SettleBack — recovery flow</text>
+<text x="40" y="68" fill="#93a4bd" font-size="13">Independent recovery + reconciliation layer beside SDP, wallets, x402 facilitators, any payout app. No custody, unsigned XDR, human approval.</text>
+<defs><marker id="a" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto"><path d="M0,0 L7,3 L0,6" fill="#5eead4"/></marker></defs>
+<g font-size="13" fill="#e6edf7">
+<g fill="#13203a" stroke="#2b4a7a"><rect x="40" y="96" width="180" height="46" rx="10"/><rect x="270" y="96" width="200" height="46" rx="10"/>
+<rect x="520" y="96" width="200" height="46" rx="10" fill="#3a2a13" stroke="#a97a2b"/>
+<rect x="40" y="200" width="200" height="46" rx="10"/><rect x="290" y="200" width="230" height="46" rx="10"/>
+<rect x="570" y="200" width="190" height="46" rx="10" fill="#3a2a13" stroke="#a97a2b"/>
+<rect x="40" y="304" width="220" height="46" rx="10"/><rect x="310" y="304" width="240" height="46" rx="10"/>
+<rect x="600" y="304" width="260" height="46" rx="10" fill="#3a2a13" stroke="#a97a2b"/>
+<rect x="40" y="408" width="260" height="46" rx="10" fill="#12352b" stroke="#1f7a5c"/>
+<rect x="350" y="408" width="280" height="46" rx="10" fill="#3a1a1a" stroke="#a94442"/>
+<rect x="40" y="512" width="240" height="46" rx="10"/><rect x="330" y="512" width="260" height="46" rx="10" fill="#12352b" stroke="#1f7a5c"/></g>
+<text x="58" y="124">Payment submitted</text><text x="288" y="124">Monitor Stellar network</text><text x="540" y="124">Transaction outcome?</text>
+<text x="58" y="228">Verify ledger result</text><text x="308" y="228">Investigate transaction hash</text><text x="590" y="228">Already included?</text>
+<text x="58" y="332">Root cause analysis</text><text x="328" y="332">Generate recovery plan</text><text x="620" y="332">Safe to retry or fee bump?</text>
+<text x="58" y="436">Prepare recovery action</text><text x="368" y="436">Escalate for operator approval</text>
+<text x="58" y="540">Verify final ledger state</text><text x="348" y="540">Reconciliation receipt</text>
+<g fill="#93a4bd" font-size="11">
+<text x="58" y="190">Success →</text><text x="288" y="190">Timeout / Unknown →</text><text x="40" y="294">Failed → root cause · Already included? Yes → verify · No → root cause</text>
+<text x="58" y="398">Yes → (Duplicate Guard gates this branch: no double-pay)</text><text x="368" y="398">No →</text></g>
+<g stroke="#5eead4" fill="none" stroke-width="2">
+<path d="M220 119 H262" marker-end="url(#a)"/><path d="M470 119 H512" marker-end="url(#a)"/>
+<path d="M620 142 V170 H140 V192" marker-end="url(#a)"/><path d="M620 142 V192" marker-end="url(#a)"/>
+<path d="M520 223 H562" marker-end="url(#a)"/><path d="M665 246 V275 H150 V296" marker-end="url(#a)"/>
+<path d="M260 327 H302" marker-end="url(#a)"/><path d="M550 327 H592" marker-end="url(#a)"/>
+<path d="M730 350 V380 H170 V400" marker-end="url(#a)"/><path d="M730 350 V400 H640" marker-end="url(#a)"/>
+<path d="M170 454 V485 H160 V504" marker-end="url(#a)"/><path d="M280 535 H322" marker-end="url(#a)"/></g>
+</g></svg>

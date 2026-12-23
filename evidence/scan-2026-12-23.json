@@ -1,0 +1,62 @@
+{
+  "window": {
+    "ledgers": [
+      66142314,
+      66142348
+    ],
+    "from": "2026-12-23T05:16:18Z",
+    "to": "2026-12-23T05:19:08Z"
+  },
+  "scanned": 12000,
+  "failed": 4686,
+  "failRatePct": 39.05,
+  "paymentFamilyOpFailures": 4102,
+  "byClass": {
+    "decode_error": 8,
+    "op_contract_trapped": 71,
+    "op_under_destmin": 1904,
+    "op_underfunded": 437,
+    "op_no_destination": 46,
+    "op_too_few_offers": 82,
+    "op_offer_not_found": 475,
+    "op_over_sendmax": 1877,
+    "op_low_reserve": 59,
+    "op_line_full": 16,
+    "op_no_account": 3,
+    "op_not_authorized": 12,
+    "unknown": 20,
+    "op_invalid_limit": 65,
+    "op_src_no_trust": 2,
+    "op_no_trust": 7
+  },
+  "byRaw": {
+    "invokeHostFunctionTrapped": 71,
+    "pathPaymentStrictSendUnderDestmin": 1904,
+    "pathPaymentStrictSendUnderfunded": 74,
+    "paymentNoDestination": 46,
+    "pathPaymentStrictReceiveTooFewOffers": 78,
+    "manageSellOfferNotFound": 474,
+    "manageSellOfferUnderfunded": 228,
+    "pathPaymentStrictReceiveOverSendmax": 1877,
+    "paymentUnderfunded": 87,
+    "manageBuyOfferUnderfunded": 22,
+    "manageBuyOfferLowReserve": 1,
+    "manageSellOfferLowReserve": 55,
+    "createAccountUnderfunded": 25,
+    "manageBuyOfferLineFull": 2,
+    "createAccountLowReserve": 3,
+    "opNoAccount": 3,
+    "paymentNotAuthorized": 12,
+    "paymentLineFull": 14,
+    "manageSellOfferCrossSelf": 20,
+    "changeTrustInvalidLimit": 65,
+    "manageBuyOfferNotFound": 1,
+    "pathPaymentStrictReceiveUnderfunded": 1,
+    "manageBuyOfferBuyNoTrust": 1,
+    "paymentNoTrust": 3,
+    "pathPaymentStrictSendNoTrust": 1,
+    "pathPaymentStrictSendSrcNoTrust": 1,
+    "pathPaymentStrictSendTooFewOffers": 4,
+    "claimClaimableBalanceNoTrust": 3
+  }
+}
