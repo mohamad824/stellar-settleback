@@ -13,6 +13,11 @@
 //  * every reservation carries a unique reservationId returned by reserve();
 //    markSettled()/release() take ONLY that ID. Lookup by fingerprint is
 //    forbidden: among several similar payouts it can pick the wrong record.
+//  * persistence is a store interface (see below): in-memory, single-host
+//    JSON file with lockfile, or a shared transactional database whose
+//    UNIQUE(sender, idempotency_key) constraint is the arbiter when several
+//    hosts run SettleBack (src/stores/sqlite-store.mjs reference backend,
+//    src/stores/postgres-store.mjs same interface for multi-host).
 //  * on-chain similarity (destination|asset|amount|memo, sender-compatible,
 //    native normalized to XLM) without the same idempotency key is a WARN
 //    requiring explicit recorded operator confirmation, never a hard block;
@@ -43,23 +48,61 @@ export function planPayouts(plan) {
       idempotencyKey: p.idempotencyKey ?? (plan.idempotencyKey ? `${plan.idempotencyKey}:${p.destination}` : undefined) } });
   return out;
 }
-export class DuplicateGuard {
-  constructor(file, { staleLockMs = 30000 } = {}) { this.file = file; this.staleLockMs = staleLockMs; this.state = this.#load(); }
-  #load() { return this.file && existsSync(this.file) ? JSON.parse(readFileSync(this.file, 'utf8')) : {}; }
-  // Atomic reservation across processes: exclusive lockfile (open 'wx') +
-  // reload-inside-lock (compare-and-swap) + write-temp-then-rename. Two
-  // processes reserving the same sender+key: exactly one wins. Honest limit:
-  // single-host filesystem only — multi-host production needs a transactional
-  // store with a unique constraint (e.g. Postgres/SQLite unique key).
-  // Stale-lock recovery: the lockfile records {pid, token, acquiredAt}. A
-  // lock is stale when its owner pid is dead on this host, or it is older
-  // than staleLockMs (owner crashed between create and write, or hung).
-  // Stealing is race-safe: the stale lock is renamed aside atomically (only
-  // one stealer's rename succeeds), its content is verified to be the exact
-  // lock judged stale, and only then is a fresh lock taken with 'wx'. If
-  // the renamed content differs (a new owner slipped in), it is restored
-  // when the path is free and acquisition retries. Release only unlinks a
-  // lock still carrying our token, never someone else's.
+
+// ---------------------------------------------------------------------------
+// Guard store interface (sync). A record is the reservation object plus
+// storeKey/sender/idempotencyKey/fingerprint columns. Implementations:
+//   getByKey(storeKey) -> record|null        (keyed hard identity lookup)
+//   findSimilar(fingerprint, sender) -> []   (attribute-similarity lookup)
+//   insert(record) -> true|false             (false = unique-constraint
+//                                             conflict; THE race arbiter)
+//   getByReservationId(id) -> record|null
+//   settle(id, hash) -> {outcome, record}    outcome settled|already|unknown
+//   release(id) -> {outcome, record}         outcome released|settled|unknown
+//   transact(fn) -> fn() result              (atomic check+insert section)
+//   refresh() optional                       (see other processes' writes)
+// The JSON file store below is single-host. For several hosts sharing one
+// database use SqliteGuardStore (reference, WAL + UNIQUE constraint, tested
+// multi-process) or PostgresGuardStore (same semantics, async driver).
+export class MemoryGuardStore {
+  constructor() { this.state = {}; }
+  transact(fn) { return fn(); }
+  getByKey(k) { return this.state[k] ?? null; }
+  findSimilar(fp, sender) { return Object.values(this.state).filter(e => e.fingerprint === fp &&
+    (!sender || !e.payout?.sender || e.payout.sender === sender)); }
+  insert(record) { if (this.state[record.storeKey]) return false;
+    this.state[record.storeKey] = record; return true; }
+  getByReservationId(id) { if (!id || typeof id !== 'string') return null;
+    return Object.values(this.state).find(e => e.reservationId === id) ?? null; }
+  settle(id, hash) { const e = this.getByReservationId(id);
+    if (!e) return { outcome: 'unknown', record: null };
+    if (e.status === 'settled') return { outcome: 'already', record: e };
+    e.status = 'settled'; e.hash = hash; e.settledAt = new Date().toISOString();
+    return { outcome: 'settled', record: e }; }
+  release(id) { const e = this.getByReservationId(id);
+    if (!e) return { outcome: 'unknown', record: null };
+    if (e.status === 'settled') return { outcome: 'settled', record: e };
+    delete this.state[e.storeKey]; return { outcome: 'released', record: e }; }
+}
+// Single-host JSON file store: exclusive lockfile (open 'wx') +
+// reload-inside-lock + write-temp-then-rename. Two processes on ONE host
+// reserving the same sender+key: exactly one wins. Stale-lock recovery:
+// lockfile records {pid, token, acquiredAt}; stale when owner pid is dead
+// or older than staleLockMs; stealing renames aside atomically, verifies
+// content, restores if a new owner slipped in; release unlinks only our
+// token. NOT multi-host: use a transactional store for that.
+export class FileGuardStore extends MemoryGuardStore {
+  constructor(file, { staleLockMs = 30000 } = {}) { super(); this.file = file;
+    this.staleLockMs = staleLockMs; this.state = this.#load(); }
+  #load() { const st = this.file && existsSync(this.file) ? JSON.parse(readFileSync(this.file, 'utf8')) : {};
+    for (const [k, e] of Object.entries(st)) e.storeKey ??= k; // legacy records
+    return st; }
+  refresh() { this.state = this.#load(); }
+  #save() { const tmp = `${this.file}.tmp-${process.pid}`;
+    writeFileSync(tmp, JSON.stringify(this.state, null, 2)); renameSync(tmp, this.file); }
+  insert(record) { const ok = super.insert(record); if (ok) this.#save(); return ok; }
+  settle(id, hash) { const r = super.settle(id, hash); if (r.outcome === 'settled') this.#save(); return r; }
+  release(id) { const r = super.release(id); if (r.outcome === 'released') this.#save(); return r; }
   #lockStale(lock) {
     let raw; try { raw = readFileSync(lock, 'utf8'); } catch { return null; }
     let meta = null; try { meta = JSON.parse(raw); } catch {}
@@ -69,8 +112,7 @@ export class DuplicateGuard {
     }
     return age > this.staleLockMs ? raw : null;
   }
-  #withLock(fn) {
-    if (!this.file) return fn();
+  transact(fn) {
     const lock = this.file + '.lock', deadline = Date.now() + 10000;
     const token = randomUUID();
     for (;;) {
@@ -84,7 +126,6 @@ export class DuplicateGuard {
           try { renameSync(lock, aside); } catch { continue; }
           let moved = null; try { moved = readFileSync(aside, 'utf8'); } catch {}
           if (moved === stale) { try { unlinkSync(aside); } catch {} continue; }
-          // Not the lock we judged stale: put it back if the path is free.
           try { renameSync(aside, lock); } catch { try { unlinkSync(aside); } catch {} }
           continue;
         }
@@ -94,25 +135,27 @@ export class DuplicateGuard {
     finally { try { const meta = JSON.parse(readFileSync(lock, 'utf8'));
       if (meta.token === token) unlinkSync(lock); } catch {} }
   }
-  #save() { if (!this.file) return; const tmp = `${this.file}.tmp-${process.pid}`;
-    writeFileSync(tmp, JSON.stringify(this.state, null, 2)); renameSync(tmp, this.file); }
-  #similar(payout) {
-    const fp = payoutDigest(payout);
-    return Object.values(this.state).filter(e => e.fingerprint === fp &&
-      (!payout.sender || !e.payout?.sender || e.payout.sender === payout.sender));
+}
+export class DuplicateGuard {
+  // file path (single-host JSON) | null (in-memory) | store object
+  constructor(fileOrStore, { staleLockMs = 30000 } = {}) {
+    this.store = !fileOrStore ? new MemoryGuardStore()
+      : typeof fileOrStore === 'string' ? new FileGuardStore(fileOrStore, { staleLockMs })
+      : fileOrStore;
+    this.file = typeof fileOrStore === 'string' ? fileOrStore : null;
   }
   check(payout) {
-    if (this.file) this.state = this.#load(); // see other processes' reservations
+    this.store.refresh?.();
     const key = payoutKey(payout), fingerprint = payoutDigest(payout);
     if (key) {
-      const e = this.state[key];
+      const e = this.store.getByKey(key);
       if (!e) return { key, digest: key, fingerprint, allowed: true, blocked: false, requiresConfirmation: false,
         detail: 'No prior reservation or settlement for this sender + idempotency key.' };
       return { key, digest: key, fingerprint, allowed: false, blocked: true, requiresConfirmation: false, existing: e,
         detail: e.status === 'settled' ? `Already settled (tx ${e.hash}) under this idempotency key; sending again would double-pay.` :
           `Already reserved by ${e.reservedBy} at ${e.reservedAt} under this idempotency key; a second send would risk double-pay.` };
     }
-    const similar = this.#similar(payout);
+    const similar = this.store.findSimilar(fingerprint, payout.sender ?? null);
     if (!similar.length) return { key: null, digest: fingerprint, fingerprint, allowed: true, blocked: false,
       requiresConfirmation: false, detail: 'No idempotency key and no similar prior payout. Supply a stable idempotency key for hard duplicate protection.' };
     return { key: null, digest: fingerprint, fingerprint, allowed: true, blocked: false, requiresConfirmation: true,
@@ -120,58 +163,57 @@ export class DuplicateGuard {
       detail: `No idempotency key: ${similar.length} similar prior payout(s) (same destination/asset/amount/memo) exist. ` +
         'This may be a legitimate recurring payout or a duplicate — operator confirmation required; not hard-blocked.' };
   }
-  reserve(payout, reservedBy = 'operator', { confirmSimilar = false, confirmedBy = null } = {}) { return this.#withLock(() => this.#reserve(payout, reservedBy, { confirmSimilar, confirmedBy })); }
-  #reserve(payout, reservedBy = 'operator', { confirmSimilar = false, confirmedBy = null } = {}) {
-    const c = this.check(payout);
-    if (c.blocked) return { ...c, reserved: false };
-    if (c.requiresConfirmation && !confirmSimilar) return { ...c, reserved: false };
-    const storeKey = c.key ?? `sim:${c.fingerprint}:${Object.keys(this.state).length}:${Date.now()}`;
-    const reservationId = randomUUID();
-    const now = new Date().toISOString();
-    this.state[storeKey] = { reservationId, status: 'reserved', reservedBy, reservedAt: now,
-      fingerprint: c.fingerprint, keyed: !!c.key, confirmedSimilar: !!c.requiresConfirmation,
-      // Explicit operator confirmation of a similar payout is recorded on the
-      // reservation itself, so the final gate can audit who accepted the risk.
-      confirmedBy: c.requiresConfirmation ? (confirmedBy ?? reservedBy) : null,
-      confirmedAt: c.requiresConfirmation ? now : null, payout };
-    this.#save();
-    return { ...c, digest: storeKey, reservationId, reserved: true,
-      confirmedBy: this.state[storeKey].confirmedBy, confirmedAt: this.state[storeKey].confirmedAt,
-      detail: c.key ? 'Reserved under sender + idempotency key. Only this reservation may proceed to signing.'
-        : 'Reserved after operator confirmation of a similar prior payout (no idempotency key — similarity alone cannot prove duplication).' };
-  }
-  #byReservationId(reservationId) {
-    if (!reservationId || typeof reservationId !== 'string') return [null, null];
-    const k = Object.keys(this.state).find(k => this.state[k].reservationId === reservationId);
-    return k ? [k, this.state[k]] : [null, null];
+  reserve(payout, reservedBy = 'operator', { confirmSimilar = false, confirmedBy = null } = {}) {
+    return this.store.transact(() => {
+      const c = this.check(payout);
+      if (c.blocked) return { ...c, reserved: false };
+      if (c.requiresConfirmation && !confirmSimilar) return { ...c, reserved: false };
+      const reservationId = randomUUID();
+      const now = new Date().toISOString();
+      const storeKey = c.key ?? `sim:${c.fingerprint}:${reservationId}`;
+      const record = { storeKey, reservationId, status: 'reserved', reservedBy, reservedAt: now,
+        sender: payout.sender ?? '', idempotencyKey: payout.idempotencyKey ?? null,
+        fingerprint: c.fingerprint, keyed: !!c.key, confirmedSimilar: !!c.requiresConfirmation,
+        confirmedBy: c.requiresConfirmation ? (confirmedBy ?? reservedBy) : null,
+        confirmedAt: c.requiresConfirmation ? now : null, payout };
+      // The store's unique constraint is the final arbiter: if another
+      // process/host won the race between check and insert, insert fails
+      // and this reserve is refused — never a double reservation.
+      if (!this.store.insert(record)) {
+        const e = c.key ? this.store.getByKey(c.key) : null;
+        return { ...c, reserved: false, blocked: true, existing: e,
+          detail: e?.status === 'settled' ? `Already settled (tx ${e.hash}) under this idempotency key; sending again would double-pay.`
+            : `Already reserved by ${e?.reservedBy} at ${e?.reservedAt} under this idempotency key; a second send would risk double-pay.` };
+      }
+      return { ...c, digest: storeKey, reservationId, reserved: true,
+        confirmedBy: record.confirmedBy, confirmedAt: record.confirmedAt,
+        detail: c.key ? 'Reserved under sender + idempotency key. Only this reservation may proceed to signing.'
+          : 'Reserved after operator confirmation of a similar prior payout (no idempotency key — similarity alone cannot prove duplication).' };
+    });
   }
   getReservation(reservationId) {
-    if (this.file) this.state = this.#load();
-    const [, e] = this.#byReservationId(reservationId);
+    this.store.refresh?.();
+    const e = this.store.getByReservationId(reservationId);
     return e ? { ...e } : null;
   }
   // Settle/release address a reservation ONLY by the unique ID reserve()
-  // returned. No fingerprint fallback: with several similar payouts a
-  // fingerprint search can settle or release the wrong record.
-  markSettled(reservationId, hash) { return this.#withLock(() => this.#markSettled(reservationId, hash)); }
-  #markSettled(reservationId, hash) {
-    const [storeKey, e] = this.#byReservationId(reservationId);
-    if (!e) return { reservationId, settled: false,
+  // returned. No fingerprint fallback.
+  markSettled(reservationId, hash) { return this.store.transact(() => {
+    const { outcome, record: e } = this.store.settle(reservationId, hash);
+    if (outcome === 'unknown') return { reservationId, settled: false,
       detail: 'Unknown reservationId. markSettled requires the ID returned by reserve(); fingerprint lookup is not accepted.' };
-    if (e.status === 'settled') return { reservationId, digest: storeKey, settled: false, status: 'settled', hash: e.hash,
+    if (outcome === 'already') return { reservationId, digest: e.storeKey, settled: false, status: 'settled', hash: e.hash,
       detail: `Already settled (tx ${e.hash}); refusing to overwrite the settlement record.` };
-    this.state[storeKey] = { ...e, status: 'settled', hash, settledAt: new Date().toISOString() };
-    this.#save(); return { reservationId, digest: storeKey, settled: true, status: 'settled', hash };
-  }
-  release(reservationId) { return this.#withLock(() => this.#release(reservationId)); }
-  #release(reservationId) {
-    const [storeKey, e] = this.#byReservationId(reservationId);
-    if (!e) return { reservationId, released: false,
+    return { reservationId, digest: e.storeKey, settled: true, status: 'settled', hash };
+  }); }
+  release(reservationId) { return this.store.transact(() => {
+    const { outcome, record: e } = this.store.release(reservationId);
+    if (outcome === 'unknown') return { reservationId, released: false,
       detail: 'Unknown reservationId. release requires the ID returned by reserve(); fingerprint lookup is not accepted.' };
-    if (e.status === 'settled')
-      return { reservationId, digest: storeKey, released: false, detail: `Refused: payout already settled (tx ${e.hash}); settled records can never be released.` };
-    delete this.state[storeKey]; this.#save(); return { reservationId, digest: storeKey, released: true };
-  }
+    if (outcome === 'settled')
+      return { reservationId, digest: e.storeKey, released: false, detail: `Refused: payout already settled (tx ${e.hash}); settled records can never be released.` };
+    return { reservationId, digest: e.storeKey, released: true };
+  }); }
 }
 export function guardPlan(plan, onchainSettled = [], guard = null, { reservationIds = [], confirmations = [] } = {}) {
   const verdicts = [], seenInPlan = new Map();
