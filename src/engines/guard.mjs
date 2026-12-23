@@ -10,8 +10,11 @@
 //    duplicate — it can only surface the similarity for a human decision.
 //  * every path uses the payout's REAL memo (per-payment, else plan memo).
 //  * a settled record can never be released — it is permanent proof of payment.
-import { createHash } from 'node:crypto';
-import { readFileSync, writeFileSync, existsSync, openSync, closeSync, unlinkSync, renameSync } from 'node:fs';
+//  * every reservation carries a unique reservationId returned by reserve();
+//    markSettled()/release() take ONLY that ID. Lookup by fingerprint is
+//    forbidden: among several similar payouts it can pick the wrong record.
+import { createHash, randomUUID } from 'node:crypto';
+import { readFileSync, writeFileSync, existsSync, openSync, closeSync, unlinkSync, renameSync, statSync } from 'node:fs';
 const sha = s => createHash('sha256').update(s).digest('hex');
 // Similarity fingerprint only — never used as a hard identity on its own.
 export function payoutDigest({ destination, asset, amount, memo = '' }) {
@@ -23,21 +26,55 @@ export function payoutKey(payout) {
   return sha(['key', payout.sender ?? '', payout.idempotencyKey].join('|'));
 }
 export class DuplicateGuard {
-  constructor(file) { this.file = file; this.state = this.#load(); }
+  constructor(file, { staleLockMs = 30000 } = {}) { this.file = file; this.staleLockMs = staleLockMs; this.state = this.#load(); }
   #load() { return this.file && existsSync(this.file) ? JSON.parse(readFileSync(this.file, 'utf8')) : {}; }
   // Atomic reservation across processes: exclusive lockfile (open 'wx') +
   // reload-inside-lock (compare-and-swap) + write-temp-then-rename. Two
   // processes reserving the same sender+key: exactly one wins. Honest limit:
   // single-host filesystem only — multi-host production needs a transactional
   // store with a unique constraint (e.g. Postgres/SQLite unique key).
+  // Stale-lock recovery: the lockfile records {pid, token, acquiredAt}. A
+  // lock is stale when its owner pid is dead on this host, or it is older
+  // than staleLockMs (owner crashed between create and write, or hung).
+  // Stealing is race-safe: the stale lock is renamed aside atomically (only
+  // one stealer's rename succeeds), its content is verified to be the exact
+  // lock judged stale, and only then is a fresh lock taken with 'wx'. If
+  // the renamed content differs (a new owner slipped in), it is restored
+  // when the path is free and acquisition retries. Release only unlinks a
+  // lock still carrying our token, never someone else's.
+  #lockStale(lock) {
+    let raw; try { raw = readFileSync(lock, 'utf8'); } catch { return null; }
+    let meta = null; try { meta = JSON.parse(raw); } catch {}
+    const age = Date.now() - (meta?.acquiredAt ?? (() => { try { return statSync(lock).mtimeMs; } catch { return Date.now(); } })());
+    if (meta?.pid && meta.pid !== process.pid) {
+      try { process.kill(meta.pid, 0); } catch (e) { if (e.code === 'ESRCH') return raw; }
+    }
+    return age > this.staleLockMs ? raw : null;
+  }
   #withLock(fn) {
     if (!this.file) return fn();
     const lock = this.file + '.lock', deadline = Date.now() + 10000;
-    for (;;) { try { const fd = openSync(lock, 'wx'); closeSync(fd); break; }
-      catch (e) { if (e.code !== 'EEXIST' || Date.now() > deadline) throw e;
+    const token = randomUUID();
+    for (;;) {
+      try { const fd = openSync(lock, 'wx');
+        writeFileSync(fd, JSON.stringify({ pid: process.pid, token, acquiredAt: Date.now() }));
+        closeSync(fd); break; }
+      catch (e) { if (e.code !== 'EEXIST') throw e;
+        const stale = this.#lockStale(lock);
+        if (stale !== null) {
+          const aside = `${lock}.stale-${process.pid}-${token}`;
+          try { renameSync(lock, aside); } catch { continue; }
+          let moved = null; try { moved = readFileSync(aside, 'utf8'); } catch {}
+          if (moved === stale) { try { unlinkSync(aside); } catch {} continue; }
+          // Not the lock we judged stale: put it back if the path is free.
+          try { renameSync(aside, lock); } catch { try { unlinkSync(aside); } catch {} }
+          continue;
+        }
+        if (Date.now() > deadline) throw e;
         const until = Date.now() + 5; while (Date.now() < until); } }
     try { this.state = this.#load(); return fn(); }
-    finally { try { unlinkSync(lock); } catch {} }
+    finally { try { const meta = JSON.parse(readFileSync(lock, 'utf8'));
+      if (meta.token === token) unlinkSync(lock); } catch {} }
   }
   #save() { if (!this.file) return; const tmp = `${this.file}.tmp-${process.pid}`;
     writeFileSync(tmp, JSON.stringify(this.state, null, 2)); renameSync(tmp, this.file); }
@@ -60,7 +97,7 @@ export class DuplicateGuard {
     if (!similar.length) return { key: null, digest: fingerprint, fingerprint, allowed: true, blocked: false,
       requiresConfirmation: false, detail: 'No idempotency key and no similar prior payout. Supply a stable idempotency key for hard duplicate protection.' };
     return { key: null, digest: fingerprint, fingerprint, allowed: true, blocked: false, requiresConfirmation: true,
-      similar: similar.map(e => ({ status: e.status, hash: e.hash, reservedBy: e.reservedBy, reservedAt: e.reservedAt })),
+      similar: similar.map(e => ({ reservationId: e.reservationId, status: e.status, hash: e.hash, reservedBy: e.reservedBy, reservedAt: e.reservedAt })),
       detail: `No idempotency key: ${similar.length} similar prior payout(s) (same destination/asset/amount/memo) exist. ` +
         'This may be a legitimate recurring payout or a duplicate — operator confirmation required; not hard-blocked.' };
   }
@@ -70,32 +107,40 @@ export class DuplicateGuard {
     if (c.blocked) return { ...c, reserved: false };
     if (c.requiresConfirmation && !confirmSimilar) return { ...c, reserved: false };
     const storeKey = c.key ?? `sim:${c.fingerprint}:${Object.keys(this.state).length}:${Date.now()}`;
-    this.state[storeKey] = { status: 'reserved', reservedBy, reservedAt: new Date().toISOString(),
+    const reservationId = randomUUID();
+    this.state[storeKey] = { reservationId, status: 'reserved', reservedBy, reservedAt: new Date().toISOString(),
       fingerprint: c.fingerprint, keyed: !!c.key, confirmedSimilar: !!c.requiresConfirmation, payout };
     this.#save();
-    return { ...c, digest: storeKey, reserved: true,
+    return { ...c, digest: storeKey, reservationId, reserved: true,
       detail: c.key ? 'Reserved under sender + idempotency key. Only this reservation may proceed to signing.'
         : 'Reserved after operator confirmation of a similar prior payout (no idempotency key — similarity alone cannot prove duplication).' };
   }
-  markSettled(payout, hash) { return this.#withLock(() => this.#markSettled(payout, hash)); }
-  #markSettled(payout, hash) {
-    const key = payoutKey(payout), fingerprint = payoutDigest(payout);
-    const storeKey = key ?? Object.keys(this.state).find(k => this.state[k].fingerprint === fingerprint &&
-      this.state[k].status === 'reserved') ?? `sim:${fingerprint}:${Object.keys(this.state).length}:${Date.now()}`;
-    this.state[storeKey] = { ...(this.state[storeKey] || {}), status: 'settled', hash,
-      settledAt: new Date().toISOString(), fingerprint, keyed: !!key, payout };
-    this.#save(); return { key, digest: storeKey, fingerprint, status: 'settled', hash };
+  #byReservationId(reservationId) {
+    if (!reservationId || typeof reservationId !== 'string') return [null, null];
+    const k = Object.keys(this.state).find(k => this.state[k].reservationId === reservationId);
+    return k ? [k, this.state[k]] : [null, null];
   }
-  release(payout) { return this.#withLock(() => this.#release(payout)); }
-  #release(payout) {
-    const key = payoutKey(payout);
-    const storeKey = key && this.state[key] ? key
-      : Object.keys(this.state).find(k => this.state[k].fingerprint === payoutDigest(payout));
-    const e = storeKey ? this.state[storeKey] : null;
-    if (!e) return { digest: key ?? payoutDigest(payout), released: false, detail: 'No such reservation.' };
+  // Settle/release address a reservation ONLY by the unique ID reserve()
+  // returned. No fingerprint fallback: with several similar payouts a
+  // fingerprint search can settle or release the wrong record.
+  markSettled(reservationId, hash) { return this.#withLock(() => this.#markSettled(reservationId, hash)); }
+  #markSettled(reservationId, hash) {
+    const [storeKey, e] = this.#byReservationId(reservationId);
+    if (!e) return { reservationId, settled: false,
+      detail: 'Unknown reservationId. markSettled requires the ID returned by reserve(); fingerprint lookup is not accepted.' };
+    if (e.status === 'settled') return { reservationId, digest: storeKey, settled: false, status: 'settled', hash: e.hash,
+      detail: `Already settled (tx ${e.hash}); refusing to overwrite the settlement record.` };
+    this.state[storeKey] = { ...e, status: 'settled', hash, settledAt: new Date().toISOString() };
+    this.#save(); return { reservationId, digest: storeKey, settled: true, status: 'settled', hash };
+  }
+  release(reservationId) { return this.#withLock(() => this.#release(reservationId)); }
+  #release(reservationId) {
+    const [storeKey, e] = this.#byReservationId(reservationId);
+    if (!e) return { reservationId, released: false,
+      detail: 'Unknown reservationId. release requires the ID returned by reserve(); fingerprint lookup is not accepted.' };
     if (e.status === 'settled')
-      return { digest: storeKey, released: false, detail: `Refused: payout already settled (tx ${e.hash}); settled records can never be released.` };
-    delete this.state[storeKey]; this.#save(); return { digest: storeKey, released: true };
+      return { reservationId, digest: storeKey, released: false, detail: `Refused: payout already settled (tx ${e.hash}); settled records can never be released.` };
+    delete this.state[storeKey]; this.#save(); return { reservationId, digest: storeKey, released: true };
   }
 }
 export function guardPlan(plan, onchainSettled, guard) {

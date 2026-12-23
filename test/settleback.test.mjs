@@ -90,10 +90,11 @@ test('duplicate guard: reserve blocks second, settled blocks forever, digest sta
   const g = new DuplicateGuard(join(dir, 'guard.json'));
   const p = { batchId: 'payroll-2026-12', sender: 'GSENDER', idempotencyKey: 'salary-2026-12-GBX', destination: 'GBX', asset: 'XLM', amount: '25', memo: 'salary' };
   assert.equal(payoutDigest(p), payoutDigest({ ...p, amount: '25.0000000' }));
-  assert.equal(g.reserve(p, 'alice').reserved, true);
+  const r1 = g.reserve(p, 'alice');
+  assert.equal(r1.reserved, true); assert.ok(r1.reservationId);
   assert.equal(g.reserve(p, 'bob').reserved, false);
   assert.equal(g.check(p).allowed, false);
-  g.markSettled(p, 'abc123');
+  assert.equal(g.markSettled(r1.reservationId, 'abc123').settled, true);
   assert.match(g.check(p).detail, /double-pay/);
   const g2 = new DuplicateGuard(join(dir, 'guard.json')); // persists across restarts
   assert.equal(g2.check(p).allowed, false);
@@ -252,11 +253,12 @@ test('P0 guard: guardPlan uses real memo, reservation with memo blocks plan', ()
 test('P0 guard: release() can never delete a settled record', () => {
   const g = new DuplicateGuard(null);
   const p = { sender: 'GSENDER', idempotencyKey: 'pay-2', destination: 'GBX', asset: 'XLM', amount: '25', memo: 'salary' };
-  g.reserve(p, 'alice');
-  assert.equal(g.release(p).released, true); // reserved can release
-  assert.equal(g.reserve(p, 'alice').reserved, true);
-  g.markSettled(p, 'txhash1');
-  const r = g.release(p);
+  const ra = g.reserve(p, 'alice');
+  assert.equal(g.release(ra.reservationId).released, true); // reserved can release by ID
+  const rb = g.reserve(p, 'alice');
+  assert.equal(rb.reserved, true);
+  g.markSettled(rb.reservationId, 'txhash1');
+  const r = g.release(rb.reservationId);
   assert.equal(r.released, false);
   assert.equal(g.check(p).allowed, false); // still blocked forever
   assert.match(g.check(p).detail, /Already settled/);
@@ -351,8 +353,9 @@ test('P1 fee bump: replacing queued tx requires 10x bid per op (+1 op)', () => {
 test('P0 guard: recurring salary two periods passes, same key blocks cross-batch, other sender passes', () => {
   const g = new DuplicateGuard(null);
   const base = { sender: 'GEMPLOYER', destination: 'GEMPLOYEE', asset: 'XLM', amount: '1000', memo: 'salary' };
-  assert.equal(g.reserve({ ...base, idempotencyKey: 'salary-2026-12' }, 'op').reserved, true);
-  g.markSettled({ ...base, idempotencyKey: 'salary-2026-12' }, 'tx-dec');
+  const dec = g.reserve({ ...base, idempotencyKey: 'salary-2026-12' }, 'op');
+  assert.equal(dec.reserved, true);
+  g.markSettled(dec.reservationId, 'tx-dec');
   // January: same destination/amount/memo, new key -> legitimate, passes.
   assert.equal(g.reserve({ ...base, idempotencyKey: 'salary-2027-01' }, 'op').reserved, true);
   // Same key again under another batch -> hard block.
@@ -462,4 +465,59 @@ test('verifyBeforeSigning: fresh+safe+clear signs; stale sequence refuses', () =
   assert.equal(v.sequences.fresh, true);
   const stale = verifyBeforeSigning(plan, { currentSequences: { ...seqs, [d.source]: '2000' }, states, guard: new DuplicateGuard(null) });
   assert.equal(stale.ok, false); assert.match(stale.warning, /DO NOT SIGN/);
+});
+
+// Reservation identity + stale lock (23 Dec 12:53 review)
+test('P0 guard: markSettled/release address reservations only by unique ID, never fingerprint', () => {
+  const g = new DuplicateGuard(null);
+  const p = { sender: 'GS', destination: 'GD', asset: 'XLM', amount: '5', memo: 'salary' }; // no idempotency key
+  const a = g.reserve(p, 'op');
+  const b = g.reserve(p, 'op', { confirmSimilar: true }); // identical payout, second reservation
+  assert.ok(a.reservationId && b.reservationId && a.reservationId !== b.reservationId);
+  // Settling B must not touch A (fingerprint lookup would pick the first match).
+  assert.equal(g.markSettled(b.reservationId, 'txB').settled, true);
+  const similar = g.check(p).similar;
+  assert.equal(similar.find(e => e.reservationId === a.reservationId).status, 'reserved');
+  assert.equal(similar.find(e => e.reservationId === b.reservationId).status, 'settled');
+  // Payout objects / fingerprints are not accepted as identity.
+  assert.equal(g.markSettled(p, 'txX').settled, false);
+  assert.equal(g.release(p).released, false);
+  assert.equal(g.markSettled('no-such-id', 'txX').settled, false);
+  // Release by ID removes exactly A; settled B still refuses.
+  assert.equal(g.release(a.reservationId).released, true);
+  assert.equal(g.release(b.reservationId).released, false);
+  // Double-settle cannot overwrite the recorded hash.
+  assert.equal(g.markSettled(b.reservationId, 'txOther').settled, false);
+});
+test('P1 guard: stale lock from crashed process is recovered, live lock is respected', async () => {
+  const { writeFileSync, existsSync } = await import('node:fs');
+  const dir = mkdtempSync(join(tmpdir(), 'sb-stale-'));
+  const file = join(dir, 'guard.json');
+  const p = { sender: 'GS', idempotencyKey: 'k-stale', destination: 'GD', asset: 'XLM', amount: '5', memo: '' };
+  // Crashed owner: dead pid recorded in lockfile.
+  writeFileSync(file + '.lock', JSON.stringify({ pid: 999999, token: 'dead', acquiredAt: Date.now() }));
+  const g = new DuplicateGuard(file);
+  assert.equal(g.reserve(p, 'op').reserved, true);
+  assert.equal(existsSync(file + '.lock'), false); // our lock released, not leaked
+  // Crashed before writing metadata: empty old lockfile, age-based recovery.
+  writeFileSync(file + '.lock', '');
+  const { utimesSync } = await import('node:fs');
+  const old = new Date(Date.now() - 120000); utimesSync(file + '.lock', old, old);
+  const g2 = new DuplicateGuard(file, { staleLockMs: 30000 });
+  assert.equal(g2.reserve({ ...p, idempotencyKey: 'k-stale-2' }, 'op').reserved, true);
+  // Live owner (this pid, fresh): never stolen — acquisition times out instead.
+  writeFileSync(file + '.lock', JSON.stringify({ pid: process.pid, token: 'live', acquiredAt: Date.now() }));
+  const g3 = new DuplicateGuard(file, { staleLockMs: 60000 });
+  // Shorten wait via deadline is internal (10s); assert stale-check path by
+  // verifying a fresh live lock survives a competing reserve attempt that
+  // we abort after 300ms through a child process.
+  const { execFile } = await import('node:child_process');
+  const script = `import { DuplicateGuard } from ${JSON.stringify(new URL('../src/engines/guard.mjs', import.meta.url).href)};
+    const g = new DuplicateGuard(${JSON.stringify(file)}, { staleLockMs: 60000 });
+    console.log(g.reserve({ sender:'GS', idempotencyKey:'k-live', destination:'GD', asset:'XLM', amount:'5', memo:'' }, 'p').reserved);`;
+  const child = execFile(process.execPath, ['--input-type=module', '-e', script]);
+  await new Promise(r => setTimeout(r, 400));
+  assert.equal(existsSync(file + '.lock'), true); // still held, not stolen
+  child.kill('SIGKILL');
+  await new Promise(r => child.on('exit', r));
 });
