@@ -12,9 +12,9 @@ Result:
 
 ```
 postgres server_version=19.0
-race: 8 hosts, winners=1
+race: 8 concurrent pools (simulated hosts, one machine), winners=1
 rollback: uncommitted insert freed the key; settled record survived cross-host release attempts
-✔ postgres integration: real server, concurrent hosts, settle/release, rollback
+✔ postgres integration: real server, concurrent pools (simulated hosts, one machine), settle/release, rollback
 tests 1, pass 1, fail 0
 ```
 

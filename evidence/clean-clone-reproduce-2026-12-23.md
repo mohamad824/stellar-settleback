@@ -4,6 +4,20 @@
 > pilot, NOT traction. The operator who built SettleBack ran this; an
 > independent reviewer reproduction still has not happened.
 
+## Audit re-run (v0.3.1 head, 24 Dec 2026)
+
+- When: 2026-12-24 ~06:09-06:12 WIB, full-detail audit ordered by owner
+- From: fresh `git clone https://github.com/mohamad824/stellar-settleback`
+  at commit `e05ba40` (v0.3.1), `npm install` (79 packages), Node v24.22.1
+- `npm test`: 57 pass + 1 skipped (Postgres integration, no
+  SETTLEBACK_PG_URL), 0 fail. `npm run reproduce` offline: **4/4 PASS**
+  (synthetic benchmark 1,450/1,450; pilot offline gate DRAFT; evidence
+  inventory 23 files presence-only). Pilot offline: 100 ops, 4 unsigned
+  steps, DRAFT — DO NOT SIGN, 100 reservations released on gate failure.
+- This audit found and fixed a CLI guard store-path bug (see PR for
+  24 Dec audit fixes); suite is 59 tests (58 pass + 1 skipped) after it.
+- Still operator-run — NOT independent validation.
+
 ## Final run (v0.3.0 tag commit, demo60 click re-proven)
 
 - When: 2026-12-23 ~18:44-19:00 WIB
@@ -35,7 +49,7 @@
 - Command: `npm run reproduce` (offline tier)
 
 ```
-PASS  unit + regression tests (npm test) — 57 tests pass + 1 skipped (Postgres integration, no SETTLEBACK_PG_URL) (58-test suite)
+PASS  unit + regression tests (npm test) — 57 tests pass + 1 skipped (Postgres integration, no SETTLEBACK_PG_URL) (58-test suite at that commit)
 PASS  synthetic benchmark 1,000 scenarios / 1,450 checks (bench/scenarios.mjs) — 1000 scenarios, 1450/1450 checks (synthetic — not production proof)
 PASS  pilot kit offline end-to-end (recorded mainnet batch) — 100 ops diagnosed, 4 unsigned recovery steps, final gate: DRAFT offline (reservations bound, then released on gate failure), receipt written
 PASS  evidence inventory present (presence only — not correctness) — 23 evidence files present (incl. clean-clone, external benchmark, two-host; presence only)

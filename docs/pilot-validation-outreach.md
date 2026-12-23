@@ -3,8 +3,7 @@
 Status 23 Dec 2026: **no customer pilot, no independent validation yet.**
 These drafts are prepared so each channel can be sent immediately after
 the owner's explicit approval *per channel*. Nothing here has been sent
-or posted. Honest framing is mandatory in every version: pilot zero,
-testnet proof is operator-run, benchmark is synthetic.
+or posted. Honest framing is mandatory in every version: pilot zero, no independent reviewer, traction 0 stars/0 forks, multi-host evidence is simulation on one VM/CI runner (not physical production hosts), daily scan has one manual workflow_dispatch run (no scheduled run yet), clean-clone reproduction is operator-run, external-data benchmark is not external-reviewer validation, testnet proof is operator-run, 1,000-scenario benchmark is synthetic.
 
 ## Who we want (in order)
 
@@ -58,7 +57,7 @@ testnet proof is operator-run, benchmark is synthetic.
 
 A reviewer with only the repo should be able to verify, in order:
 
-1. `npm ci && npm test` — full suite green on Node ≥22.13.0.
+1. `npm ci && npm test` — 59-test suite: 58 pass + 1 PostgreSQL integration skipped without SETTLEBACK_PG_URL (runs in CI), Node ≥22.13.0.
 2. Demo60 one-click: real 100-payment mainnet batch → diagnosis →
    unsigned plan → reservePlan binds all payouts → verifyBeforeSigning
    refuses unreserved, then passes → receipt.
