@@ -4,7 +4,29 @@
 > pilot, NOT traction. The operator who built SettleBack ran this; an
 > independent reviewer reproduction still has not happened.
 
-## Latest run (after audit fixes, v0.3.0)
+## Final run (v0.3.0 tag commit, demo60 click re-proven)
+
+- When: 2026-12-23 ~18:44-19:00 WIB
+- From: fresh `git clone https://github.com/mohamad824/stellar-settleback`
+  at commit `6ff93a6` (v0.3.0 tag; includes PR #16 two-host/external-data,
+  PR #17 audit fixes, PR #18 evidence), `npm install` (79 packages),
+  Node v24.22.1
+- `npm run reproduce` (offline tier): **4/4 PASS** — 57 tests pass +
+  1 skipped (Postgres integration, no SETTLEBACK_PG_URL); synthetic
+  benchmark 1,000 scenarios, 1,450/1,450 checks (synthetic, not
+  production proof); pilot kit offline 100 ops, 4 unsigned steps,
+  final gate DRAFT offline; evidence inventory 23 files present
+  (presence only). Label in output: "evidence reproduction — NOT
+  independent validation".
+- Demo60 click re-proven in headless Chromium against the clean clone:
+  clicked Run demo60; reservePlan bound 100 payouts, second operator
+  `reserved=false`, verifyBeforeSigning ok=false (DO NOT SIGN: plan
+  not reserved) before reserving → ok=true, reservations bound=true
+  (100 payouts), blockedSteps=0 after. Horizon reads were live
+  mainnet, routed through the test harness because this VM's Chromium
+  cannot use the egress proxy directly; page code and data unchanged.
+
+## Previous run (after audit fixes, v0.3.0)
 
 - When: 2026-12-23T10:31Z (17:31 WIB)
 - From: fresh `git clone https://github.com/mohamad824/stellar-settleback`
