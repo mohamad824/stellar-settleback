@@ -30,8 +30,20 @@ CREATE INDEX IF NOT EXISTS idx_settleback_fingerprint
 export class SqliteGuardStore {
   constructor(path) {
     this.db = new DatabaseSync(path);
-    this.db.exec('PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 10000; PRAGMA synchronous = FULL;');
-    this.db.exec(GUARD_SCHEMA_SQL);
+    // busy_timeout FIRST: switching journal mode / creating schema needs a
+    // write lock, and several hosts opening a fresh DB at once must queue
+    // on it instead of failing with 'database is locked'.
+    this.db.exec('PRAGMA busy_timeout = 10000;');
+    for (let attempt = 0; ; attempt++) {
+      try {
+        this.db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL;');
+        this.db.exec(GUARD_SCHEMA_SQL);
+        break;
+      } catch (e) {
+        if (!/locked|busy/i.test(e.message) || attempt >= 50) throw e;
+        const until = Date.now() + 100; while (Date.now() < until);
+      }
+    }
     this.depth = 0;
   }
   close() { this.db.close(); }
