@@ -1,6 +1,14 @@
 [
   {
+    "generatedAt": "2026-12-23T08:01:04.464Z",
+    "source": "GitHub Actions workflow (payout-relevant corrected 244 -> 154 same day; trading-offer underfunded excluded)",
+    "scanned": 5000,
+    "failedTransactions": 756,
+    "payoutRelevantTotal": 154
+  },
+  {
     "generatedAt": "2026-12-23T08:25:44.247Z",
+    "source": "operator local re-run (not a workflow result)",
     "scanned": 5000,
     "failedTransactions": 1004,
     "payoutRelevantTotal": 94
