@@ -20,7 +20,28 @@ async function planFor(hash) {
 }
 
 try {
-  if (cmd === 'diagnose') {
+  if (cmd === '--version' || cmd === '-v' || cmd === 'version') {
+    const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+    console.log(`stellar-settleback ${pkg.version}`);
+  } else if (cmd === '--help' || cmd === '-h' || cmd === 'help' || !cmd) {
+    console.log(`Stellar SettleBack — payment recovery & reconciliation (read-only, no custody)
+
+Usage:
+  settleback diagnose <tx-hash> [--expected-memo <memo>]
+  settleback plan <tx-hash>                  unsigned recovery XDR per signer
+  settleback report <tx-hash> [--out file.md]
+  settleback reconcile <batch.csv> --account <G...> [--csv-out file.csv]
+  settleback reconcile <batch.csv> --fixture <onchain.json>
+  settleback claimable <G...>                stranded/dead claimable balances for a claimant
+  settleback detect <tx-hash> [--submitted-at ISO] [--max-time unix]
+  settleback simulate <tx-hash>              predict plan outcome vs current state, before signing
+  settleback guard reserve|check <state.json|guard.db> --sender G.. --key K --destination G.. --asset XLM --amount N
+  settleback guard settled|release <state.json|guard.db> --reservation <reservationId> [--hash h]
+  settleback batch <batch.csv> --fixture <onchain.json>   mass mode: thousands of payouts
+  settleback scan [--pages 10]               classify recent mainnet failures
+  settleback pilot [--offline] [--hash <tx>] [--csv my.csv --account G...]   self-serve pilot kit + receipt (operator-run, not traction)
+  settleback --version`);
+  } else if (cmd === 'diagnose') {
     out(diagnoseTx(await fetchTx(arg), { expectedMemo: flag('--expected-memo') }));
   } else if (cmd === 'plan') {
     const { diag, plan } = await planFor(arg);
@@ -44,7 +65,10 @@ try {
     // reserve returns a unique reservationId; settled/release require that exact ID (never fingerprint lookup).
     // A .db/.sqlite path uses the shared transactional SQLite store
     // (UNIQUE(sender, idempotency_key)); .json is the single-host file store.
-    const storePath = rest[1];
+    const storePath = rest[0];
+    if (!storePath || storePath.startsWith('--')) throw new Error('guard needs a store path: settleback guard reserve|check|settled|release <state.json|guard.db> ...');
+    if ((arg==='reserve'||arg==='check') && (!flag('--sender')||!flag('--destination')||!flag('--asset')||!flag('--amount'))) throw new Error('guard reserve/check needs --sender --destination --asset --amount (and --key for hard duplicate identity)');
+    if ((arg==='settled'||arg==='release') && !flag('--reservation')) throw new Error('guard settled/release needs --reservation <reservationId>');
     const guard = /\.(db|sqlite|sqlite3)$/.test(storePath || '')
       ? new DuplicateGuard(new (await import('../src/stores/sqlite-store.mjs')).SqliteGuardStore(storePath))
       : new DuplicateGuard(storePath);
@@ -129,7 +153,8 @@ Usage:
   settleback claimable <G...>                stranded/dead claimable balances for a claimant
   settleback detect <tx-hash> [--submitted-at ISO] [--max-time unix]
   settleback simulate <tx-hash>              predict plan outcome vs current state, before signing
-  settleback guard check|reserve|settled <state.json> --destination G.. --asset XLM --amount N [--memo m]
+  settleback guard reserve|check <state.json|guard.db> --sender G.. --key K --destination G.. --asset XLM --amount N
+  settleback guard settled|release <state.json|guard.db> --reservation <reservationId> [--hash h]
   settleback batch <batch.csv> --fixture <onchain.json>   mass mode: thousands of payouts
   settleback scan [--pages 10]               classify recent mainnet failures
   settleback pilot [--offline] [--hash <tx>] [--csv my.csv --account G...]   self-serve pilot kit + receipt (operator-run, not traction)`);

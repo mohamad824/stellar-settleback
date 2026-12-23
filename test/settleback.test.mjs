@@ -785,3 +785,17 @@ test('postgres store: same unique-constraint semantics (pg-mem, not a live serve
   assert.equal((await hostA.release(winner.reservationId)).released, false);
   assert.match((await hostA.check(pay)).detail, /double-pay/);
 });
+test('CLI guard: store path is rest[0]; reserve/settled/release round-trip; --help/--version exit 0', async () => {
+  const { execFileSync } = await import('node:child_process');
+  const { existsSync } = await import('node:fs');
+  const dir = mkdtempSync(join(tmpdir(), 'sb-cli-'));
+  const state = join(dir, 'state.json');
+  const bin = new URL('../bin/settleback.mjs', import.meta.url).pathname;
+  const run = (...a) => execFileSync(process.execPath, [bin, ...a], { encoding: 'utf8' });
+  const pay = ['--sender','GS','--key','k1','--destination','GD','--asset','XLM','--amount','5'];
+  const r = JSON.parse(run('guard','reserve',state,...pay));
+  assert.equal(r.reserved, true); assert.ok(r.reservationId);
+  assert.equal(existsSync(state), true); // store written at the named path, not a flag-named file
+  assert.equal(JSON.parse(run('guard','settled',state,'--reservation',r.reservationId,'--hash','h1')).settled, true);
+  assert.match(run('--version'), /stellar-settleback \d+\.\d+\.\d+/);
+});

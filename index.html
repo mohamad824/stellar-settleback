@@ -35,7 +35,7 @@ The independent recovery + reconciliation layer beside SDP, wallets, x402 facili
 <button id="upload">Reconcile uploaded CSV</button>
 <pre id="batchout"></pre></div>
 
-<p class="sub">Pilot status, stated once: no customer pilot and no independent reviewer yet; traction 0 stars, 0 forks. Pain evidence is real mainnet data (evidence/ in repo), not traction. Known gaps: no live multi-host production use — one-VM multi-server simulation plus two-host network-namespace simulation on a single CI runner, neither separate physical hosts nor a production deployment; 1,000-scenario benchmark synthetic; daily scan exactly one successful workflow result so far.</p>
+<p class="sub">Pilot status, stated once: no customer pilot and no independent reviewer yet; traction 0 stars, 0 forks. Pain evidence is real mainnet data (evidence/ in repo), not traction. Known gaps: no live multi-host production use — one-VM multi-server simulation plus two-host network-namespace simulation on a single CI runner, neither separate physical hosts nor a production deployment; 1,000-scenario benchmark synthetic; daily scan exactly one successful manual workflow_dispatch run so far (no scheduled run yet).</p>
 <script type="module">
 import { fetchTx, sequencesFor, fetchAccountStates, classifyTxStatus, diagnoseTx, recoveryPlan,
   DuplicateGuard, guardPlan, reservePlan, verifyBeforeSigning, simulatePlan, parseCsv, analyzeBatch, runFlow } from './src/index.mjs';
@@ -52,7 +52,7 @@ async function fullRun(hash) {
   return { rec, diag, flow, guard, sequences, states };
 }
 $('run').onclick = async () => {
-  const out = $('demoout'); out.textContent = 'Fetching real batch from Horizon and running six engines…';
+  const out = $('demoout'); out.textContent = 'Fetching real batch from Horizon and running five engines + final gate…';
   try {
     const { rec, diag, flow, guard, sequences, states } = await fullRun(BATCH_HASH);
     const plan = { ...flow.plan, sender: diag.source, idempotencyKey: `recovery:${BATCH_HASH}` };

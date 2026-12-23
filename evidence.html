@@ -8,12 +8,12 @@ code{background:#f0f0f0;padding:.1em .35em;border-radius:4px} .honest{border-lef
 <p class="honest"><strong>Honest status:</strong> no customer pilot and no independent
 validation exist yet. Everything below is operator-run mechanism and reproducible
 evidence — not traction, not pilot users, not a third-party audit. The benchmark is
-synthetic; the testnet proof shows the non-custodial flow only. Tests and CI pass, but independent reviewer reproduction has not happened yet. The daily scan has exactly one successful workflow result so far; multi-day consistency is not yet proven.
+synthetic; the testnet proof shows the non-custodial flow only. Tests and CI pass, but independent reviewer reproduction has not happened yet. The daily scan has exactly one successful manual workflow_dispatch run (no scheduled run yet) so far; multi-day consistency is not yet proven.
 Known gaps (23 Dec 2026): no independent reviewer; customer pilot zero (highest-impact
 gap); no live multi-host production use — one-VM multi-server simulation plus
 two-host network-namespace simulation on a single CI runner, neither separate
 physical hosts nor a production deployment; 1,000-scenario benchmark synthetic; traction
-0 stars, 0 forks; clean-clone reproduction 4/4 was operator-run by the owner,
+0 stars, 0 forks; clean-clone reproduction 4/4 at e05ba40/v0.3.1 (24 Dec 2026) was operator-run by the owner,
 not independent validation.</p>
 <h2>Reproduce everything in one command</h2>
 <pre><code>git clone https://github.com/mohamad824/stellar-settleback

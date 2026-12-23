@@ -9,14 +9,14 @@ operator-run, **not traction, not a pilot user, not validation**. Validation
 happens when an independent reviewer publishes where results disagree with
 the claims in [`CLAIMS.md`](../CLAIMS.md). The test suite and CI pass, but
 independent reviewer reproduction has not happened yet. The daily scan has
-exactly one successful workflow result so far; multi-day consistency is
+exactly one successful manual workflow_dispatch run (no scheduled run yet) so far; multi-day consistency is
 not yet proven. Known gaps (23 Dec 2026): no independent reviewer;
 customer pilot zero (highest-impact gap); no live multi-host production
 use — one-VM multi-server simulation plus two-host network-namespace
 simulation on a single CI runner, neither separate physical hosts nor a
 production deployment; 1,000-scenario benchmark synthetic; traction
 0 stars, 0 forks;
-clean-clone reproduction 4/4 was operator-run by the owner, not
+clean-clone reproduction 4/4 at e05ba40/v0.3.1 (24 Dec 2026) was operator-run by the owner, not
 independent validation.
 
 ## One-command reproduction
@@ -27,7 +27,7 @@ npm run reproduce            # offline tier, no network, no database
 npm run reproduce -- --full  # + real PostgreSQL, multi-server sim, testnet proof
 ```
 
-Offline tier: full test suite (58 tests: 57 pass + 1 PostgreSQL
+Offline tier: full test suite (59 tests: 58 pass + 1 PostgreSQL
 integration skipped without `SETTLEBACK_PG_URL`), 1,000-scenario /
 1,450-check synthetic benchmark, pilot kit end-to-end on the recorded
 real mainnet batch, evidence inventory check. Scope of the inventory
@@ -64,17 +64,16 @@ disagreement is the most valuable output — please open an issue with it.
 
 ## Daily operator-run scan
 
-A scheduled GitHub Action scans 5,000 recent mainnet transactions daily,
+A GitHub Action scheduled daily 09:47 WIB scans 5,000 recent mainnet transactions (so far only one manual workflow_dispatch run has succeeded; no scheduled run has happened yet),
 separates payout-relevant failures (`op_underfunded`, `op_no_destination`,
 `op_no_trust`, `op_line_full`, `op_not_authorized`) from trading-bot
 slippage noise, and publishes to the `daily-scan` branch
 (`docs/daily-scan.md` there; the copy on `main` is a dated snapshot).
-Source is part of every record: the one workflow result so far
+Source is part of every record: the one manual workflow_dispatch result so far
 (23 Dec 2026, payout-relevant 154 after correction from 244) and an
 operator local re-run the same day (94) are labelled as what they are
 in `data/daily-scan-history.json` — the local re-run is not a workflow
-result. Operator-run mechanism proving the engines run daily on live
-mainnet state — not user traction.
+result. Operator-run mechanism; multi-day scheduled consistency is not yet proven — not user traction.
 
 ## Reviewer checklist
 
