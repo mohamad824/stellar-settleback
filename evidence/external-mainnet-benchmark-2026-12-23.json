@@ -1,0 +1,33 @@
+{
+  "label": "external-data benchmark — real mainnet transactions not created by the owner; NOT external-reviewer validation, NOT a customer pilot",
+  "generatedAt": "2026-12-23T10:07:29.952Z",
+  "scanned": 5000,
+  "failed": 1290,
+  "succeeded": 3710,
+  "ledgerRange": [
+    66145790,
+    66145806
+  ],
+  "diagnose": {
+    "ok": 5000,
+    "crash": 0
+  },
+  "opComparison": {
+    "compared": 2737,
+    "classAgree": 2737,
+    "agreeRate": 1,
+    "unknown": 0,
+    "unknownCodes": {}
+  },
+  "payoutRelevantOps": 140,
+  "tradingOfferOpsExcluded": 1032,
+  "adversarialMutations": {
+    "total": 600,
+    "safe": 600
+  },
+  "checks": {
+    "total": 15003,
+    "pass": 15003,
+    "failures": []
+  }
+}

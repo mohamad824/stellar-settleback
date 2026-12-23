@@ -1,0 +1,28 @@
+name: Two-host simulation (netns)
+# Host A/B in separate Linux network namespaces + shared PostgreSQL
+# primary/standby: race, link-down partition, heal, failover promotion.
+# Simulation on one CI runner — NOT a production multi-host deployment.
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'scripts/two-host-simulation.mjs'
+      - '.github/workflows/two-host-simulation.yml'
+jobs:
+  two-host:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: '22.13.0' }
+      - run: npm ci
+      - name: Install PostgreSQL binaries
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq postgresql iproute2 util-linux
+          ls -d /usr/lib/postgresql/*/bin
+      - name: Run two-host netns simulation
+        run: |
+          PG_BIN=$(ls -d /usr/lib/postgresql/*/bin | sort -V | tail -1)
+          sudo env SETTLEBACK_TWOHOST_INNER=1 SETTLEBACK_PG_BIN="$PG_BIN" HOME=/tmp \
+            "$(which node)" scripts/two-host-simulation.mjs
