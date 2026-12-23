@@ -5,7 +5,7 @@ export { HORIZON, NETWORK, fetchTx, fetchAccount, sequencesFor, fetchAccountStat
 export { classifyTxStatus, detectTx, detectRetryStorms } from './engines/detector.mjs';
 export { classify, failureFamily, isPayoutRelevantRaw, payoutBreakdown, PAYOUT_FAMILIES, PAYOUT_CLASSES, PAYOUT_DEFINITION, EXPLAIN, decodeResultCodes, diagnoseTx, scanRecent } from './engines/root-cause.mjs';
 export { recoveryPlan, reportMarkdown, buildUnsigned, assetFromLabel, validatePlanSequences, verifyBeforeSigning } from './engines/planner.mjs';
-export { payoutDigest, payoutKey, DuplicateGuard, MemoryGuardStore, FileGuardStore, guardPlan, reservePlan, planPayouts } from './engines/guard.mjs';
+export { payoutDigest, payoutKey, DuplicateGuard, MemoryGuardStore, FileGuardStore, guardPlan, reservePlan, releasePlanReservations, planPayouts, DEFAULT_RESERVATION_TTL_MS, reservationExpired } from './engines/guard.mjs';
 // Shared transactional stores live outside this browser-safe entry:
 //   src/stores/sqlite-store.mjs   (SqliteGuardStore, reference backend)
 //   src/stores/postgres-store.mjs (PostgresGuardStore + AsyncDuplicateGuard)

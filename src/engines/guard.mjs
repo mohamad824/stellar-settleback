@@ -18,6 +18,12 @@
 //    UNIQUE(sender, idempotency_key) constraint is the arbiter when several
 //    hosts run SettleBack (src/stores/sqlite-store.mjs reference backend,
 //    src/stores/postgres-store.mjs same interface for multi-host).
+//  * reservation lifecycle: a reservation is a lease, not a permanent lock.
+//    reserve() stamps expiresAt (default TTL 24h; ttlMs:null = no expiry).
+//    An expired *reserved* record no longer blocks and is lazily released on
+//    check(); a *settled* record never expires and can never be released.
+//    When the final gate fails, the caller releases the reservations it just
+//    made (releasePlanReservations) so a DRAFT plan never locks the payout.
 //  * on-chain similarity (destination|asset|amount|memo, sender-compatible,
 //    native normalized to XLM) without the same idempotency key is a WARN
 //    requiring explicit recorded operator confirmation, never a hard block;
@@ -35,6 +41,9 @@ export function payoutKey(payout) {
   if (!payout?.idempotencyKey) return null;
   return sha(['key', payout.sender ?? '', payout.idempotencyKey].join('|'));
 }
+export const DEFAULT_RESERVATION_TTL_MS = 24 * 60 * 60 * 1000;
+export const reservationExpired = (e, now = Date.now()) =>
+  !!e && e.status === 'reserved' && !!e.expiresAt && Date.parse(e.expiresAt) <= now;
 export const normalizeAssetLabel = a => (a === 'native' ? 'XLM' : a);
 export const senderOf = r => r?.sender ?? r?.source ?? r?.from ?? null;
 const senderCompat = (a, b) => !a || !b || a === b;
@@ -148,14 +157,16 @@ export class DuplicateGuard {
     this.store.refresh?.();
     const key = payoutKey(payout), fingerprint = payoutDigest(payout);
     if (key) {
-      const e = this.store.getByKey(key);
+      let e = this.store.getByKey(key);
+      if (reservationExpired(e)) { this.store.release(e.reservationId); e = null; }
       if (!e) return { key, digest: key, fingerprint, allowed: true, blocked: false, requiresConfirmation: false,
         detail: 'No prior reservation or settlement for this sender + idempotency key.' };
       return { key, digest: key, fingerprint, allowed: false, blocked: true, requiresConfirmation: false, existing: e,
         detail: e.status === 'settled' ? `Already settled (tx ${e.hash}) under this idempotency key; sending again would double-pay.` :
           `Already reserved by ${e.reservedBy} at ${e.reservedAt} under this idempotency key; a second send would risk double-pay.` };
     }
-    const similar = this.store.findSimilar(fingerprint, payout.sender ?? null);
+    const similar = this.store.findSimilar(fingerprint, payout.sender ?? null)
+      .filter(e => { if (reservationExpired(e)) { this.store.release(e.reservationId); return false; } return true; });
     if (!similar.length) return { key: null, digest: fingerprint, fingerprint, allowed: true, blocked: false,
       requiresConfirmation: false, detail: 'No idempotency key and no similar prior payout. Supply a stable idempotency key for hard duplicate protection.' };
     return { key: null, digest: fingerprint, fingerprint, allowed: true, blocked: false, requiresConfirmation: true,
@@ -163,7 +174,7 @@ export class DuplicateGuard {
       detail: `No idempotency key: ${similar.length} similar prior payout(s) (same destination/asset/amount/memo) exist. ` +
         'This may be a legitimate recurring payout or a duplicate — operator confirmation required; not hard-blocked.' };
   }
-  reserve(payout, reservedBy = 'operator', { confirmSimilar = false, confirmedBy = null } = {}) {
+  reserve(payout, reservedBy = 'operator', { confirmSimilar = false, confirmedBy = null, ttlMs = DEFAULT_RESERVATION_TTL_MS } = {}) {
     return this.store.transact(() => {
       const c = this.check(payout);
       if (c.blocked) return { ...c, reserved: false };
@@ -171,7 +182,8 @@ export class DuplicateGuard {
       const reservationId = randomUUID();
       const now = new Date().toISOString();
       const storeKey = c.key ?? `sim:${c.fingerprint}:${reservationId}`;
-      const record = { storeKey, reservationId, status: 'reserved', reservedBy, reservedAt: now,
+      const expiresAt = ttlMs == null ? null : new Date(Date.parse(now) + ttlMs).toISOString();
+      const record = { storeKey, reservationId, status: 'reserved', reservedBy, reservedAt: now, expiresAt,
         sender: payout.sender ?? '', idempotencyKey: payout.idempotencyKey ?? null,
         fingerprint: c.fingerprint, keyed: !!c.key, confirmedSimilar: !!c.requiresConfirmation,
         confirmedBy: c.requiresConfirmation ? (confirmedBy ?? reservedBy) : null,
@@ -185,7 +197,7 @@ export class DuplicateGuard {
           detail: e?.status === 'settled' ? `Already settled (tx ${e.hash}) under this idempotency key; sending again would double-pay.`
             : `Already reserved by ${e?.reservedBy} at ${e?.reservedAt} under this idempotency key; a second send would risk double-pay.` };
       }
-      return { ...c, digest: storeKey, reservationId, reserved: true,
+      return { ...c, digest: storeKey, reservationId, reserved: true, expiresAt,
         confirmedBy: record.confirmedBy, confirmedAt: record.confirmedAt,
         detail: c.key ? 'Reserved under sender + idempotency key. Only this reservation may proceed to signing.'
           : 'Reserved after operator confirmation of a similar prior payout (no idempotency key — similarity alone cannot prove duplication).' };
@@ -194,7 +206,8 @@ export class DuplicateGuard {
   getReservation(reservationId) {
     this.store.refresh?.();
     const e = this.store.getByReservationId(reservationId);
-    return e ? { ...e } : null;
+    if (!e) return null;
+    return reservationExpired(e) ? { ...e, status: 'expired' } : { ...e };
   }
   // Settle/release address a reservation ONLY by the unique ID reserve()
   // returned. No fingerprint fallback.
@@ -295,14 +308,14 @@ export function guardPlan(plan, onchainSettled = [], guard = null, { reservation
 // reservations made by this call are released so no partial plan is held.
 // Honest limit: two operators racing the same plan can interleave, but
 // neither can pass verifyBeforeSigning without holding every reservationId.
-export function reservePlan(plan, guard, reservedBy = 'operator', { confirmSimilar = false, confirmedBy = null } = {}) {
+export function reservePlan(plan, guard, reservedBy = 'operator', { confirmSimilar = false, confirmedBy = null, ttlMs = DEFAULT_RESERVATION_TTL_MS } = {}) {
   if (!guard) return { reserved: false, reservationIds: [], detail: 'No Duplicate Guard supplied; a plan cannot be reserved or signed safely.' };
   const intra = guardPlan(plan, [], null).verdicts.filter(v => v.verdict === 'BLOCK_intra_plan_duplicate');
   if (intra.length) return { reserved: false, reservationIds: [], verdicts: intra,
     detail: 'Plan contains identical payouts; refusing to reserve any of it until each legitimate payment carries a distinct idempotency key.' };
   const made = [];
   for (const { payout } of planPayouts(plan)) {
-    const r = guard.reserve(payout, reservedBy, { confirmSimilar, confirmedBy });
+    const r = guard.reserve(payout, reservedBy, { confirmSimilar, confirmedBy, ttlMs });
     if (!r.reserved) {
       const rolledBack = made.map(m => m.reservationId);
       for (const id of rolledBack) guard.release(id);
@@ -314,4 +327,16 @@ export function reservePlan(plan, guard, reservedBy = 'operator', { confirmSimil
   }
   return { reserved: true, reservationIds: made.map(m => m.reservationId), reservations: made,
     detail: `Reserved ${made.length} payout(s). Verify with these reservationIds, sign, then markSettled(reservationId, hash) per payout.` };
+}
+
+// Release reservations this caller made when the final gate fails (stale
+// sequence, unsafe simulation, blocked step...). A DRAFT plan must not lock
+// the payout forever: releasing frees the idempotency key so a rebuilt plan
+// can reserve again. Settled records are refused by guard.release() and are
+// reported, never deleted — settlement proof is permanent.
+export function releasePlanReservations(guard, reservationIds = []) {
+  const results = (reservationIds || []).map(id => guard.release(id));
+  return { released: results.filter(r => r.released).map(r => r.reservationId),
+    refused: results.filter(r => !r.released),
+    detail: `Released ${results.filter(r => r.released).length}/${results.length} reservation(s) after final-gate failure; settled records (if any) remain permanently protected.` };
 }

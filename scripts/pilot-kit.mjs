@@ -25,7 +25,7 @@
 // reconciliation, and a receipt you can check against Horizon yourself.
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { diagnoseTx, recoveryPlan, reconcile, parseCsv, fetchTx, sequencesFor,
-  fetchAccountStates, DuplicateGuard, reservePlan, verifyBeforeSigning, HORIZON } from '../src/index.mjs';
+  fetchAccountStates, DuplicateGuard, reservePlan, releasePlanReservations, verifyBeforeSigning, HORIZON } from '../src/index.mjs';
 
 export const PILOT_LABEL = 'operator-run self-serve pilot kit — NOT a customer pilot, NOT traction, NOT independent validation';
 export const PUBLIC_CASE_HASH = '890a4c02557fc5dc57f16b18f132ae49d297154792a793d76ced785f1814efae';
@@ -48,6 +48,9 @@ export function receiptMarkdown(r) {
     `- Gate verdict: ok=${g.ok} — ${g.warning}`,
     `- Reservations: ${g.reservation.detail} (guard store: ${g.reservation.guardStore})`,
     `- Reservation IDs: ${g.reservation.reservationIds.length ? g.reservation.reservationIds.map(id => `\`${id}\``).join(', ') : '(none held)'}`,
+    ...(g.reservation.releasedOnGateFailure?.length
+      ? [`- Reservation lifecycle: final gate failed, so this run's ${g.reservation.releasedOnGateFailure.length} reservation(s) were released — the DRAFT plan does not lock the payouts; rebuild, re-reserve, re-verify. Settled records are never released.`]
+      : g.ok ? ['- Reservation lifecycle: held for signing (lease expires; re-run the gate immediately before signing).'] : []),
     `- Sequence freshness: fresh=${g.sequences.fresh} — ${g.sequences.warning}`,
     `- Simulation: safeToSign=${g.simulation.safeToSign} (${g.simulation.results.map(x => `step ${x.step}: ${x.predicted}`).join('; ')})`,
     `- Duplicate Guard: clear=${g.guard.clear}, blocked=${g.guard.blocked}, needsConfirmation=${g.guard.needsConfirmation}`,
@@ -129,12 +132,20 @@ export async function runPilotKit({ hash = PUBLIC_CASE_HASH, csvText, fixture, a
     reservationIds: reservation.reservationIds,
     onchainSettled: onchain.filter(o => o.successful),
   });
+  // Lifecycle: a failed final gate must not leave this run's reservations
+  // locking the payouts forever. Release exactly the IDs this run made
+  // (settled records are refused by the guard and stay protected); a passed
+  // gate keeps them held for signing.
+  const releasedOnGateFailure = !verdict.ok && reservation.reserved
+    ? releasePlanReservations(g, reservation.reservationIds).released : [];
   const gate = {
     ok: verdict.ok, signReady: verdict.ok,
     label: verdict.ok ? READY_LABEL : DRAFT_LABEL,
     warning: verdict.warning,
     reservation: { reserved: reservation.reserved, detail: reservation.detail,
-      reservationIds: reservation.reservationIds, guardStore },
+      reservationIds: reservation.reservationIds,
+      heldReservationIds: verdict.ok ? reservation.reservationIds : [],
+      releasedOnGateFailure, guardStore },
     reservationsBound: verdict.reservations.bound,
     sequences: { checked: !offline, fresh: verdict.sequences.fresh, stale: verdict.sequences.stale,
       warning: verdict.sequences.warning, rebuiltPlanAvailable: !!verdict.sequences.rebuiltPlan },

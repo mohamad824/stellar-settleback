@@ -13,7 +13,7 @@
 // postgres-integration-2026-12-23.md). A live multi-host production
 // deployment has not been run by us yet — that remains operator
 // validation, not a claim.
-import { payoutDigest, payoutKey } from '../engines/guard.mjs';
+import { payoutDigest, payoutKey, DEFAULT_RESERVATION_TTL_MS, reservationExpired } from '../engines/guard.mjs';
 import { randomUUID } from 'node:crypto';
 
 export const POSTGRES_SCHEMA_SQL = `
@@ -93,14 +93,18 @@ export class AsyncDuplicateGuard {
   async check(payout) {
     const key = payoutKey(payout), fingerprint = payoutDigest(payout);
     if (key) {
-      const e = await this.store.getByKey(key);
+      let e = await this.store.getByKey(key);
+      if (reservationExpired(e)) { await this.store.release(e.reservationId); e = null; }
       if (!e) return { key, digest: key, fingerprint, allowed: true, blocked: false, requiresConfirmation: false,
         detail: 'No prior reservation or settlement for this sender + idempotency key.' };
       return { key, digest: key, fingerprint, allowed: false, blocked: true, requiresConfirmation: false, existing: e,
         detail: e.status === 'settled' ? `Already settled (tx ${e.hash}) under this idempotency key; sending again would double-pay.`
           : `Already reserved by ${e.reservedBy} at ${e.reservedAt} under this idempotency key; a second send would risk double-pay.` };
     }
-    const similar = await this.store.findSimilar(fingerprint, payout.sender ?? null);
+    const similar = [];
+    for (const e of await this.store.findSimilar(fingerprint, payout.sender ?? null)) {
+      if (reservationExpired(e)) await this.store.release(e.reservationId); else similar.push(e);
+    }
     if (!similar.length) return { key: null, digest: fingerprint, fingerprint, allowed: true, blocked: false,
       requiresConfirmation: false, detail: 'No idempotency key and no similar prior payout. Supply a stable idempotency key for hard duplicate protection.' };
     return { key: null, digest: fingerprint, fingerprint, allowed: true, blocked: false, requiresConfirmation: true,
@@ -108,13 +112,14 @@ export class AsyncDuplicateGuard {
       detail: `No idempotency key: ${similar.length} similar prior payout(s) (same destination/asset/amount/memo) exist. ` +
         'This may be a legitimate recurring payout or a duplicate — operator confirmation required; not hard-blocked.' };
   }
-  async reserve(payout, reservedBy = 'operator', { confirmSimilar = false, confirmedBy = null } = {}) {
+  async reserve(payout, reservedBy = 'operator', { confirmSimilar = false, confirmedBy = null, ttlMs = DEFAULT_RESERVATION_TTL_MS } = {}) {
     const c = await this.check(payout);
     if (c.blocked) return { ...c, reserved: false };
     if (c.requiresConfirmation && !confirmSimilar) return { ...c, reserved: false };
     const reservationId = randomUUID(), now = new Date().toISOString();
     const storeKey = c.key ?? `sim:${c.fingerprint}:${reservationId}`;
-    const record = { storeKey, reservationId, status: 'reserved', reservedBy, reservedAt: now,
+    const expiresAt = ttlMs == null ? null : new Date(Date.parse(now) + ttlMs).toISOString();
+    const record = { storeKey, reservationId, status: 'reserved', reservedBy, reservedAt: now, expiresAt,
       sender: payout.sender ?? '', idempotencyKey: payout.idempotencyKey ?? null,
       fingerprint: c.fingerprint, keyed: !!c.key, confirmedSimilar: !!c.requiresConfirmation,
       confirmedBy: c.requiresConfirmation ? (confirmedBy ?? reservedBy) : null,
@@ -125,12 +130,21 @@ export class AsyncDuplicateGuard {
         detail: e?.status === 'settled' ? `Already settled (tx ${e.hash}) under this idempotency key; sending again would double-pay.`
           : `Already reserved by ${e?.reservedBy} at ${e?.reservedAt} under this idempotency key; a second send would risk double-pay.` };
     }
-    return { ...c, digest: storeKey, reservationId, reserved: true,
+    return { ...c, digest: storeKey, reservationId, reserved: true, expiresAt,
       confirmedBy: record.confirmedBy, confirmedAt: record.confirmedAt,
       detail: c.key ? 'Reserved under sender + idempotency key. Only this reservation may proceed to signing.'
         : 'Reserved after operator confirmation of a similar prior payout (no idempotency key — similarity alone cannot prove duplication).' };
   }
-  async getReservation(id) { const e = await this.store.getByReservationId(id); return e ? { ...e } : null; }
+  async getReservation(id) { const e = await this.store.getByReservationId(id);
+    if (!e) return null;
+    return reservationExpired(e) ? { ...e, status: 'expired' } : { ...e }; }
+  // Final-gate failure lifecycle: release own reservations; settled refused.
+  async releasePlanReservations(reservationIds = []) {
+    const results = [];
+    for (const id of reservationIds || []) results.push(await this.release(id));
+    return { released: results.filter(r => r.released).map(r => r.reservationId),
+      refused: results.filter(r => !r.released) };
+  }
   async markSettled(reservationId, hash) {
     const { outcome, record: e } = await this.store.settle(reservationId, hash);
     if (outcome === 'unknown') return { reservationId, settled: false,
