@@ -3,9 +3,33 @@ on: [push, pull_request]
 jobs:
   test:
     runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        # 22.13.0 = declared minimum (node:sqlite unflagged; SDK 17.4.0 needs >=22.12.0)
+        node-version: ['22.13.0', '24']
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
-        with: { node-version: 22 }
+        with: { node-version: '${{ matrix.node-version }}' }
       - run: npm ci
       - run: npm test
+  postgres-integration:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: settleback
+          POSTGRES_DB: settleback
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd pg_isready --health-interval 5s
+          --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: '22.13.0' }
+      - run: npm ci
+      - run: npm run test:postgres
+        env:
+          SETTLEBACK_PG_URL: postgres://postgres:settleback@localhost:5432/settleback

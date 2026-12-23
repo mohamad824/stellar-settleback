@@ -27,7 +27,8 @@ payouts) is the same six engines at company scale.
    [`evidence/case-batch100-report.md`](evidence/case-batch100-report.md).
 3. **CLI (2 commands):**
    ```bash
-   npm ci && npm test   # 52 tests
+   npm ci && npm test   # 52 tests + 1 Postgres integration (skipped without SETTLEBACK_PG_URL)
+   # Requires Node >= 22.13.0 (node:sqlite unflagged from 22.13.0; @stellar/stellar-sdk 17.4.0 needs >=22.12.0)
    node bin/settleback.mjs plan 890a4c02557fc5dc57f16b18f132ae49d297154792a793d76ced785f1814efae
    ```
 
@@ -115,6 +116,6 @@ node bin/settleback.mjs scan --pages 60    # classify recent mainnet failures
 Read-only against Horizon mainnet. No custody, no keys, no submission — ever.
 MIT licensed.
 
-**Multi-host guard (honest scope):** several SettleBack hosts can share one transactional reservation database — `UNIQUE(sender, idempotency_key)` + unique `reservation_id`, conditional settle/release. Reference backend `src/stores/sqlite-store.mjs` (WAL) is tested here: 8 processes reserving the same key → exactly one wins; a process killed mid-transaction rolls back (key stays free), a committed reservation survives (key stays blocked). `src/stores/postgres-store.mjs` implements the identical semantics for true multi-host (async `AsyncDuplicateGuard`, inject a pg Pool/Client); its SQL is tested against pg-mem, **not yet against a live multi-host Postgres deployment** — that is operator validation still to do, and SQLite on a shared file is not itself a multi-host database. The JSON file store remains single-host. Without stable idempotency keys from the sending app, duplicate protection degrades to similarity warnings.
+**Multi-host guard (honest scope):** several SettleBack hosts can share one transactional reservation database — `UNIQUE(sender, idempotency_key)` + unique `reservation_id`, conditional settle/release. Reference backend `src/stores/sqlite-store.mjs` (WAL) is tested here: 8 processes reserving the same key → exactly one wins; a process killed mid-transaction rolls back (key stays free), a committed reservation survives (key stays blocked). `src/stores/postgres-store.mjs` implements the identical semantics for true multi-host (async `AsyncDuplicateGuard`, inject a pg Pool/Client); its SQL is tested against pg-mem **and a real PostgreSQL server** (`test/postgres.integration.test.mjs`, CI `postgres:17` service + local PostgreSQL 19.0 run: 8 concurrent hosts, exactly one winner, rollback frees the key — [`evidence/postgres-integration-2026-12-23.md`](evidence/postgres-integration-2026-12-23.md)); a live multi-host production deployment (separate servers, partitions, failover) is still operator validation to do, and SQLite on a shared file is not itself a multi-host database. The JSON file store remains single-host. Without stable idempotency keys from the sending app, duplicate protection degrades to similarity warnings.
 
 **Validation limits (honest):** no independent validation and no customer pilot yet; the testnet proof demonstrates the non-custodial technical flow only — ephemeral keypair, signer in the same operator process, private key never enters SettleBack and the signer sits outside the product — it is not a third-party audit; the 1,000-scenario benchmark is synthetic and limited to scenarios we defined, not proof against all production conditions.

@@ -8,9 +8,11 @@
 // The pg driver is async, so this store (and AsyncDuplicateGuard) is async;
 // inject any client exposing query(text, params) -> {rows, rowCount}
 // (node-postgres Pool/Client). Honest scope: SQL semantics are unit-tested
-// against an in-memory Postgres-compatible engine (pg-mem) in this repo's
-// tests; no live multi-host Postgres deployment has been run by us yet —
-// that remains operator validation, not a claim.
+// against pg-mem and integration-tested against a real PostgreSQL server
+// (test/postgres.integration.test.mjs; evidence/
+// postgres-integration-2026-12-23.md). A live multi-host production
+// deployment has not been run by us yet — that remains operator
+// validation, not a claim.
 import { payoutDigest, payoutKey } from '../engines/guard.mjs';
 import { randomUUID } from 'node:crypto';
 

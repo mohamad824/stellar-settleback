@@ -8,16 +8,18 @@
   },
   "scripts": {
     "test": "node --test",
-    "demo": "node -e \"console.log('Open demo/index.html or the GitHub Pages demo60 link in README')\""
+    "demo": "node -e \"console.log('Open demo/index.html or the GitHub Pages demo60 link in README')\"",
+    "test:postgres": "node --test test/postgres.integration.test.mjs"
   },
   "engines": {
-    "node": ">=20"
+    "node": ">=22.13.0"
   },
   "license": "MIT",
   "dependencies": {
     "@stellar/stellar-sdk": "17.4.0"
   },
   "devDependencies": {
+    "pg": "^8.23.1",
     "pg-mem": "^3.0.14"
   }
 }
