@@ -1,5 +1,5 @@
 import * as S from '@stellar/stellar-sdk';
-import { recoveryPlan, verifyBeforeSigning, DuplicateGuard } from '../src/index.mjs';
+import { recoveryPlan, verifyBeforeSigning, DuplicateGuard, reservePlan } from '../src/index.mjs';
 const H='https://horizon-testnet.stellar.org';
 const sender=S.Keypair.random(), recipient=S.Keypair.random(), missing=S.Keypair.random();
 for (const kp of [sender,recipient]) {
@@ -16,7 +16,9 @@ const plan=recoveryPlan(diag,{sequences:{[sender.publicKey()]:sAcct.sequence},ne
 console.log('steps',plan.steps.map(s=>s.action+':'+(s.payments?.[0]?.amount??'')));
 const states={[sender.publicKey()]:{exists:true,xlm:10000,balances:{},trustlines:{},subentryCount:0},
  [recipient.publicKey()]:{exists:true,xlm:10000,balances:{},trustlines:{},subentryCount:0}};
-const v=verifyBeforeSigning(plan,{currentSequences:{[sender.publicKey()]:sAcct.sequence},states,guard:new DuplicateGuard(null),diag});
+const guard=new DuplicateGuard(null);
+const reserved=reservePlan(plan,guard,'testnet-operator');
+const v=verifyBeforeSigning(plan,{currentSequences:{[sender.publicKey()]:sAcct.sequence},states,guard,reservationIds:reserved.reservationIds,diag});
 console.log('verifyBeforeSigning ok=',v.ok,v.warning);
 const hashes=[];
 for (const step of plan.steps) {

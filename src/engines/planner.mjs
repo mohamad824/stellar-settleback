@@ -5,7 +5,7 @@
 import * as S from '@stellar/stellar-sdk';
 import { NETWORK } from '../horizon.mjs';
 import { simulatePlan } from './simulator.mjs';
-import { guardPlan } from './guard.mjs';
+import { guardPlan, planPayouts, normalizeAssetLabel } from './guard.mjs';
 export function assetFromLabel(label) {
   if (!label || label === 'XLM') return S.Asset.native();
   const [code, issuer] = label.split(':'); return new S.Asset(code, issuer);
@@ -116,14 +116,66 @@ export function validatePlanSequences(plan, currentSequences, diag = null) {
     rebuiltPlan: stale.length && diag ? recoveryPlan(diag, { sequences: currentSequences, networkPassphrase: plan.networkPassphrase }) : null };
 }
 
-// Final gate immediately before signing: fresh sequences + current account
-// conditions (simulator) + duplicate guard, in one operator verdict.
-export function verifyBeforeSigning(plan, { currentSequences = {}, states = {}, guard = null, onchainSettled = [], diag = null } = {}) {
+// Final gate immediately before signing. Safe flow, in order:
+//   reservePlan(plan, guard, by, {confirmSimilar, confirmedBy})
+//   -> verifyBeforeSigning(plan, {guard, reservationIds, confirmations, ...})
+//   -> sign -> guard.markSettled(reservationId, hash) per payout.
+// The gate BINDS the reservations: every payout in the plan must be held by
+// exactly one supplied reservationId whose recorded payout matches, still in
+// 'reserved' status. An unreserved plan never passes — check-only verdicts
+// let two operators both see ok=true for the same payment. A step that is
+// blocked / has no XDR fails the gate; only a pure operator step (top-up,
+// where the funding source is the operator's choice) may lack XDR. WARN
+// verdicts (similar payout, no idempotency key) pass only via confirmation
+// recorded at reserve() time or an explicit per-payout confirmation here.
+const OPERATOR_ONLY_ACTIONS = new Set(['operator_tops_up_sender_before_retry']);
+export function verifyBeforeSigning(plan, { currentSequences = {}, states = {}, guard = null,
+    onchainSettled = [], diag = null, reservationIds = [], confirmations = [] } = {}) {
   const seq = validatePlanSequences(plan, currentSequences, diag);
   const sim = simulatePlan(plan, states);
-  const guardVerdict = guardPlan(plan, onchainSettled, guard);
-  const ok = seq.fresh && sim.safeToSign && guardVerdict.clear;
-  return { ok, sign: ok, sequences: seq, simulation: sim, guard: guardVerdict,
-    warning: ok ? 'Fresh sequences, current conditions simulated safe, guard clear — operator may sign.'
-      : `DO NOT SIGN: ${[!seq.fresh && 'stale sequence', !sim.safeToSign && 'simulation unsafe', !guardVerdict.clear && 'guard not clear'].filter(Boolean).join(', ')}.` };
+  const blockedSteps = (plan.steps || [])
+    .filter(s => s.blocked || (!s.xdr && !OPERATOR_ONLY_ACTIONS.has(s.action)))
+    .map(s => ({ step: s.step, action: s.action, signer: s.signer,
+      reason: s.blocked || 'Step has no unsigned XDR to sign; rebuild the plan with signer sequences fetched.' }));
+  const ids = [...(reservationIds || [])];
+  const payouts = planPayouts(plan);
+  const used = new Set(), missing = [], invalid = [];
+  const matches = (rec, payout) => rec && rec.status === 'reserved' && rec.payout &&
+    rec.payout.destination === payout.destination &&
+    normalizeAssetLabel(rec.payout.asset) === normalizeAssetLabel(payout.asset) &&
+    Number(rec.payout.amount).toFixed(7) === Number(payout.amount).toFixed(7) &&
+    (rec.payout.memo ?? '') === (payout.memo ?? '') &&
+    (!rec.payout.sender || !payout.sender || rec.payout.sender === payout.sender) &&
+    (!payout.idempotencyKey || rec.payout.idempotencyKey === payout.idempotencyKey);
+  for (const { payout } of payouts) {
+    const id = ids.find(i => !used.has(i) && guard && matches(guard.getReservation(i), payout));
+    if (id) used.add(id);
+    else missing.push({ destination: payout.destination, asset: payout.asset, amount: payout.amount,
+      memo: payout.memo, detail: guard
+        ? 'No supplied reservationId holds this payout in reserved status. Reserve first (reservePlan), then verify with those IDs.'
+        : 'No Duplicate Guard supplied; payouts cannot be bound to reservations.' });
+  }
+  for (const id of ids) if (!used.has(id)) {
+    const rec = guard ? guard.getReservation(id) : null;
+    invalid.push({ reservationId: id, detail: !rec ? 'Unknown reservationId.'
+      : rec.status !== 'reserved' ? `Reservation is ${rec.status}, not reserved; it cannot authorize signing.`
+      : 'Reservation does not match any payout in this plan (or was supplied twice).' });
+  }
+  const reservations = { bound: missing.length === 0 && invalid.length === 0,
+    reservationIds: ids, payouts: payouts.length, missing, invalid,
+    detail: missing.length || invalid.length
+      ? 'DO NOT SIGN: plan is not fully reserved. reserve() -> verify with reservationIds -> sign -> markSettled(reservationId).'
+      : payouts.length ? `All ${payouts.length} payout(s) bound to supplied reservationIds.`
+      : 'Plan carries no payouts; no reservation required.' };
+  const guardVerdict = guardPlan(plan, onchainSettled, guard, { reservationIds: ids, confirmations });
+  const ok = seq.fresh && sim.safeToSign && guardVerdict.clear && reservations.bound && blockedSteps.length === 0;
+  const reasons = [!seq.fresh && 'stale sequence', blockedSteps.length && 'blocked step without XDR',
+    !sim.safeToSign && 'simulation unsafe', !guardVerdict.clear && (guardVerdict.needsConfirmation
+      ? 'guard warning needs explicit operator confirmation' : 'guard not clear'),
+    !reservations.bound && 'plan not reserved'].filter(Boolean);
+  return { ok, sign: ok, sequences: seq, simulation: sim, guard: guardVerdict, blockedSteps, reservations,
+    confirmations: guardVerdict.verdicts.filter(v => v.confirmation)
+      .map(v => ({ destination: v.destination, asset: v.asset, amount: v.amount, memo: v.memo, ...v.confirmation })),
+    warning: ok ? 'Fresh sequences, current conditions simulated safe, guard clear, every payout bound to its reservation — operator may sign, then markSettled(reservationId, hash).'
+      : `DO NOT SIGN: ${reasons.join(', ')}.` };
 }

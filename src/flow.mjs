@@ -74,7 +74,8 @@ export function runFlow(input) {
       plan = recoveryPlan(diag, { sequences: input.sequences || {} });
       go('generate_recovery_plan', `${plan.steps.length} step(s), unsigned XDR per signer`);
       simulation = input.states ? simulatePlan(plan, input.states) : null;
-      guardVerdict = guardPlan(plan, input.onchainSettled || [], input.guard || null);
+      guardVerdict = guardPlan(plan, input.onchainSettled || [], input.guard || null,
+        { reservationIds: input.reservationIds || [], confirmations: input.confirmations || [] });
       const safe = det.safeToRetry && guardVerdict.clear && (simulation ? simulation.safeToSign : true);
       go('safe_to_retry_or_fee_bump?', safe
         ? `yes — detector=${det.status}, duplicateGuard=clear, simulator=${simulation ? 'safe' : 'not run'}`

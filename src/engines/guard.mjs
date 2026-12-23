@@ -13,6 +13,11 @@
 //  * every reservation carries a unique reservationId returned by reserve();
 //    markSettled()/release() take ONLY that ID. Lookup by fingerprint is
 //    forbidden: among several similar payouts it can pick the wrong record.
+//  * on-chain similarity (destination|asset|amount|memo, sender-compatible,
+//    native normalized to XLM) without the same idempotency key is a WARN
+//    requiring explicit recorded operator confirmation, never a hard block;
+//    the same sender + idempotency key on-chain is a hard block. A different
+//    memo, a different sender, or a different key is a different payment.
 import { createHash, randomUUID } from 'node:crypto';
 import { readFileSync, writeFileSync, existsSync, openSync, closeSync, unlinkSync, renameSync, statSync } from 'node:fs';
 const sha = s => createHash('sha256').update(s).digest('hex');
@@ -24,6 +29,19 @@ export function payoutDigest({ destination, asset, amount, memo = '' }) {
 export function payoutKey(payout) {
   if (!payout?.idempotencyKey) return null;
   return sha(['key', payout.sender ?? '', payout.idempotencyKey].join('|'));
+}
+export const normalizeAssetLabel = a => (a === 'native' ? 'XLM' : a);
+export const senderOf = r => r?.sender ?? r?.source ?? r?.from ?? null;
+const senderCompat = (a, b) => !a || !b || a === b;
+// Single source for extracting a plan's payouts with sender/memo/key resolved.
+export function planPayouts(plan) {
+  const out = [];
+  for (const s of plan.steps || []) for (const p of s.payments || [])
+    out.push({ step: s.step, signer: s.signer, payout: { ...p,
+      sender: p.sender ?? s.signer ?? plan.sender,
+      memo: p.memo ?? plan.memo ?? '',
+      idempotencyKey: p.idempotencyKey ?? (plan.idempotencyKey ? `${plan.idempotencyKey}:${p.destination}` : undefined) } });
+  return out;
 }
 export class DuplicateGuard {
   constructor(file, { staleLockMs = 30000 } = {}) { this.file = file; this.staleLockMs = staleLockMs; this.state = this.#load(); }
@@ -84,6 +102,7 @@ export class DuplicateGuard {
       (!payout.sender || !e.payout?.sender || e.payout.sender === payout.sender));
   }
   check(payout) {
+    if (this.file) this.state = this.#load(); // see other processes' reservations
     const key = payoutKey(payout), fingerprint = payoutDigest(payout);
     if (key) {
       const e = this.state[key];
@@ -101,17 +120,23 @@ export class DuplicateGuard {
       detail: `No idempotency key: ${similar.length} similar prior payout(s) (same destination/asset/amount/memo) exist. ` +
         'This may be a legitimate recurring payout or a duplicate — operator confirmation required; not hard-blocked.' };
   }
-  reserve(payout, reservedBy = 'operator', { confirmSimilar = false } = {}) { return this.#withLock(() => this.#reserve(payout, reservedBy, { confirmSimilar })); }
-  #reserve(payout, reservedBy = 'operator', { confirmSimilar = false } = {}) {
+  reserve(payout, reservedBy = 'operator', { confirmSimilar = false, confirmedBy = null } = {}) { return this.#withLock(() => this.#reserve(payout, reservedBy, { confirmSimilar, confirmedBy })); }
+  #reserve(payout, reservedBy = 'operator', { confirmSimilar = false, confirmedBy = null } = {}) {
     const c = this.check(payout);
     if (c.blocked) return { ...c, reserved: false };
     if (c.requiresConfirmation && !confirmSimilar) return { ...c, reserved: false };
     const storeKey = c.key ?? `sim:${c.fingerprint}:${Object.keys(this.state).length}:${Date.now()}`;
     const reservationId = randomUUID();
-    this.state[storeKey] = { reservationId, status: 'reserved', reservedBy, reservedAt: new Date().toISOString(),
-      fingerprint: c.fingerprint, keyed: !!c.key, confirmedSimilar: !!c.requiresConfirmation, payout };
+    const now = new Date().toISOString();
+    this.state[storeKey] = { reservationId, status: 'reserved', reservedBy, reservedAt: now,
+      fingerprint: c.fingerprint, keyed: !!c.key, confirmedSimilar: !!c.requiresConfirmation,
+      // Explicit operator confirmation of a similar payout is recorded on the
+      // reservation itself, so the final gate can audit who accepted the risk.
+      confirmedBy: c.requiresConfirmation ? (confirmedBy ?? reservedBy) : null,
+      confirmedAt: c.requiresConfirmation ? now : null, payout };
     this.#save();
     return { ...c, digest: storeKey, reservationId, reserved: true,
+      confirmedBy: this.state[storeKey].confirmedBy, confirmedAt: this.state[storeKey].confirmedAt,
       detail: c.key ? 'Reserved under sender + idempotency key. Only this reservation may proceed to signing.'
         : 'Reserved after operator confirmation of a similar prior payout (no idempotency key — similarity alone cannot prove duplication).' };
   }
@@ -119,6 +144,11 @@ export class DuplicateGuard {
     if (!reservationId || typeof reservationId !== 'string') return [null, null];
     const k = Object.keys(this.state).find(k => this.state[k].reservationId === reservationId);
     return k ? [k, this.state[k]] : [null, null];
+  }
+  getReservation(reservationId) {
+    if (this.file) this.state = this.#load();
+    const [, e] = this.#byReservationId(reservationId);
+    return e ? { ...e } : null;
   }
   // Settle/release address a reservation ONLY by the unique ID reserve()
   // returned. No fingerprint fallback: with several similar payouts a
@@ -143,29 +173,103 @@ export class DuplicateGuard {
     delete this.state[storeKey]; this.#save(); return { reservationId, digest: storeKey, released: true };
   }
 }
-export function guardPlan(plan, onchainSettled, guard) {
+export function guardPlan(plan, onchainSettled = [], guard = null, { reservationIds = [], confirmations = [] } = {}) {
   const verdicts = [], seenInPlan = new Map();
-  for (const s of plan.steps) for (const p of s.payments || []) {
-    const payout = { ...p, sender: p.sender ?? s.signer ?? plan.sender,
-      memo: p.memo ?? plan.memo ?? '',
-      idempotencyKey: p.idempotencyKey ?? (plan.idempotencyKey ? `${plan.idempotencyKey}:${p.destination}` : undefined) };
-    const already = onchainSettled.some(o => o.destination === p.destination && o.asset === p.asset &&
-      Number(o.amount) === Number(p.amount) &&
+  const ownIds = new Set(reservationIds || []);
+  // Explicit operator confirmations, one per WARN payout, recorded in the
+  // verdict. A confirmation without confirmedBy is not explicit — ignored.
+  const confirmationFor = payout => (confirmations || []).find(c => c?.confirmedBy &&
+    c.destination === payout.destination &&
+    normalizeAssetLabel(c.asset) === normalizeAssetLabel(payout.asset) &&
+    Number(c.amount).toFixed(7) === Number(payout.amount).toFixed(7) &&
+    (c.memo ?? '') === (payout.memo ?? '') &&
+    senderCompat(c.sender ?? null, payout.sender ?? null)) || null;
+  for (const { payout } of planPayouts(plan)) {
+    const p = payout;
+    // On-chain identity: same sender + same idempotency key = same payment,
+    // hard block. Attribute match (destination|asset|amount|memo, sender
+    // compatible, native=XLM) without that key is similarity only — a WARN
+    // for recorded operator confirmation, so legitimate recurring payouts
+    // (next period, same amount+memo) are not permanently blocked. Different
+    // memo / sender / key = a different payment and does not match at all.
+    // A field absent on the on-chain record (memo/sender unknown) is
+    // compatible-but-unproven, which is exactly why it only warns.
+    const keyMatch = payout.idempotencyKey ? onchainSettled.find(o =>
+      o.idempotencyKey && o.idempotencyKey === payout.idempotencyKey &&
+      senderCompat(senderOf(o), payout.sender ?? null)) : null;
+    const similarOnchain = keyMatch ? null : onchainSettled.find(o =>
+      o.destination === p.destination &&
+      normalizeAssetLabel(o.asset) === normalizeAssetLabel(p.asset) &&
+      Number(o.amount).toFixed(7) === Number(p.amount).toFixed(7) &&
+      (o.memo === undefined || (o.memo ?? '') === (payout.memo ?? '')) &&
+      senderCompat(senderOf(o), payout.sender ?? null) &&
       !(o.idempotencyKey && payout.idempotencyKey && o.idempotencyKey !== payout.idempotencyKey));
     const g = guard ? guard.check(payout) : { allowed: true, blocked: false, requiresConfirmation: false };
+    // Own reservation (reserve() -> verify with that reservationId) is the
+    // intended holder, not a duplicate of itself. Someone else's reservation
+    // or a settled record still blocks.
+    const ownReserved = !!(g.blocked && g.existing?.status === 'reserved' && ownIds.has(g.existing.reservationId));
+    let guardWarn = !!g.requiresConfirmation;
+    if (guardWarn && ownIds.size) {
+      const others = (g.similar || []).filter(e => !ownIds.has(e.reservationId));
+      const own = (g.similar || []).find(e => ownIds.has(e.reservationId) && e.status === 'reserved');
+      const ownRecord = own && guard ? guard.getReservation(own.reservationId) : null;
+      // Cleared when the only similar record is our own reservation, or the
+      // operator confirmation was recorded on it at reserve() time.
+      if (own && (!others.length || ownRecord?.confirmedSimilar)) guardWarn = false;
+    }
     // Intra-plan duplicate: identical identity twice in ONE plan is a
     // double-pay inside a single recovery, even with an empty guard.
     // Distinct idempotency keys are distinct payments and pass.
     const identity = payoutKey(payout) ?? `sim:${payoutDigest(payout)}`;
     const intraDup = seenInPlan.has(identity); seenInPlan.set(identity, true);
-    verdicts.push({ ...p, verdict: already ? 'BLOCK_already_settled_on_chain'
-        : intraDup ? 'BLOCK_intra_plan_duplicate'
-        : g.blocked ? 'BLOCK_guard_reservation'
-        : g.requiresConfirmation ? 'WARN_similar_payout_no_idempotency_key' : 'clear',
-      detail: already ? 'A successful on-chain payment already matches; re-issuing would double-pay.'
+    const warn = !keyMatch && !intraDup && !(g.blocked && !ownReserved) && (!!similarOnchain || guardWarn);
+    const confirmation = warn ? confirmationFor(payout) : null;
+    const verdict = keyMatch ? 'BLOCK_already_settled_on_chain'
+      : intraDup ? 'BLOCK_intra_plan_duplicate'
+      : (g.blocked && !ownReserved) ? 'BLOCK_guard_reservation'
+      : similarOnchain ? 'WARN_onchain_similar_no_idempotency_key'
+      : guardWarn ? 'WARN_similar_payout_no_idempotency_key' : 'clear';
+    verdicts.push({ ...p, verdict, confirmed: !!confirmation,
+      ...(confirmation ? { confirmation: { confirmedBy: confirmation.confirmedBy,
+        confirmedAt: confirmation.confirmedAt ?? null, note: confirmation.note ?? null } } : {}),
+      ...(ownReserved ? { ownReservationId: g.existing.reservationId } : {}),
+      detail: keyMatch ? 'A successful on-chain payment carries the same sender + idempotency key; re-issuing would double-pay.'
         : intraDup ? 'Identical payout appears twice in this plan; sending both would double-pay. Give each a distinct idempotency key if both are legitimate.'
-        : g.detail });
+        : (g.blocked && !ownReserved) ? g.detail
+        : similarOnchain ? `A successful on-chain payment matches destination/asset/amount/memo${senderOf(similarOnchain) ? '/sender' : ''} but no shared idempotency key proves it is this payment. Legitimate recurring payout or duplicate — explicit operator confirmation required; not hard-blocked.${confirmation ? ` Confirmed by ${confirmation.confirmedBy}.` : ''}`
+        : guardWarn ? `${g.detail}${confirmation ? ` Confirmed by ${confirmation.confirmedBy}.` : ''}`
+        : ownReserved ? 'Held by this plan\'s own reservation; only this reservation may proceed to signing.'
+        : (g.detail || 'Clear.') });
   }
-  return { clear: verdicts.every(v => v.verdict === 'clear'),
-    needsConfirmation: verdicts.some(v => v.verdict.startsWith('WARN')), verdicts };
+  const unconfirmedWarn = v => v.verdict.startsWith('WARN') && !v.confirmed;
+  return { clear: verdicts.every(v => v.verdict === 'clear' || (v.verdict.startsWith('WARN') && v.confirmed)),
+    blocked: verdicts.some(v => v.verdict.startsWith('BLOCK')),
+    needsConfirmation: verdicts.some(unconfirmedWarn), verdicts };
+}
+// Reserve every payout in a plan before the final gate. Each reserve() is
+// atomic; plan-level reservation is sequential with rollback — if any payout
+// cannot be reserved (blocked, or similar without confirmSimilar), the
+// reservations made by this call are released so no partial plan is held.
+// Honest limit: two operators racing the same plan can interleave, but
+// neither can pass verifyBeforeSigning without holding every reservationId.
+export function reservePlan(plan, guard, reservedBy = 'operator', { confirmSimilar = false, confirmedBy = null } = {}) {
+  if (!guard) return { reserved: false, reservationIds: [], detail: 'No Duplicate Guard supplied; a plan cannot be reserved or signed safely.' };
+  const intra = guardPlan(plan, [], null).verdicts.filter(v => v.verdict === 'BLOCK_intra_plan_duplicate');
+  if (intra.length) return { reserved: false, reservationIds: [], verdicts: intra,
+    detail: 'Plan contains identical payouts; refusing to reserve any of it until each legitimate payment carries a distinct idempotency key.' };
+  const made = [];
+  for (const { payout } of planPayouts(plan)) {
+    const r = guard.reserve(payout, reservedBy, { confirmSimilar, confirmedBy });
+    if (!r.reserved) {
+      const rolledBack = made.map(m => m.reservationId);
+      for (const id of rolledBack) guard.release(id);
+      return { reserved: false, reservationIds: [], rolledBack, failedPayout: payout, verdict: r,
+        detail: `Reservation refused for ${payout.destination} (${r.detail}); rolled back ${rolledBack.length} reservation(s) from this call.` };
+    }
+    made.push({ reservationId: r.reservationId, destination: payout.destination, asset: payout.asset,
+      amount: payout.amount, memo: payout.memo, confirmedBy: r.confirmedBy ?? null });
+  }
+  return { reserved: true, reservationIds: made.map(m => m.reservationId), reservations: made,
+    detail: `Reserved ${made.length} payout(s). Verify with these reservationIds, sign, then markSettled(reservationId, hash) per payout.` };
 }
