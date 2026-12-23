@@ -1,8 +1,8 @@
 [
   {
-    "generatedAt": "2026-12-23T08:01:04.464Z",
+    "generatedAt": "2026-12-23T08:25:44.247Z",
     "scanned": 5000,
-    "failedTransactions": 756,
-    "payoutRelevantTotal": 154
+    "failedTransactions": 1004,
+    "payoutRelevantTotal": 94
   }
 ]
