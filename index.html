@@ -63,7 +63,7 @@ $('run').onclick = async () => {
       `1 · Failure Detector: ${flow.detector.status} — ${flow.detector.detail}`,
       `2 · Root Cause Engine: ${diag.operationCount} ops decoded, ${diag.healthyCount} healthy, failures ${JSON.stringify(diag.failureClasses)}, memo "${diag.memo}". ${diag.findings.map(f => f.detail).join(' ')}`,
       `3 · Recovery Planner: ${plan.steps.length} unsigned steps — ` + plan.steps.map(s => `#${s.step} ${s.action} signer=${s.signer.slice(0,8)}… seq=${s.sequenceUsed ?? '-'} xdr=${s.xdr ? s.xdr.slice(0, 48) + '…' : 'none'}`).join(' | '),
-      `4 · Duplicate Guard: plan clear=${flow.guard.clear}; after reserving first re-issue payout (digest ${reserved?.digest.slice(0,16)}…), re-check clear=${recheck.clear}, blocked=${recheck.verdicts.filter(v => v.verdict !== 'clear').length} (same sender + idempotency key can never be sent twice, any batch; without a key, similar payouts only warn for operator confirmation).`,
+      `4 · Duplicate Guard: plan clear=${flow.guard.clear}; after reserving first re-issue payout (reservationId ${reserved?.reservationId?.slice(0,8)}…), re-check clear=${recheck.clear}, blocked=${recheck.verdicts.filter(v => v.verdict !== 'clear').length} (same sender + idempotency key can never be sent twice, any batch; without a key, similar payouts only warn for operator confirmation; settle/release address the unique reservationId only, never fingerprint lookup).`,
       `5 · Payout Reconciler: see Mass mode below — same core reconcile(), one-to-one matching.`,
       `6 · Recovery Simulator: safeToSign=${flow.simulation?.safeToSign} — ` + (flow.simulation?.results.map(r => `#${r.step}:${r.predicted}`).join(' ') || 'not run'),
       `Flow trace: ${flow.trace.map(t => t.node).join(' → ')}`,

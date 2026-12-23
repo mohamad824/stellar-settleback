@@ -27,7 +27,7 @@ payouts) is the same six engines at company scale.
    [`evidence/case-batch100-report.md`](evidence/case-batch100-report.md).
 3. **CLI (2 commands):**
    ```bash
-   npm ci && npm test   # 30 tests
+   npm ci && npm test   # 41 tests
    node bin/settleback.mjs plan 890a4c02557fc5dc57f16b18f132ae49d297154792a793d76ced785f1814efae
    ```
 
@@ -51,7 +51,7 @@ every branch unit-tested.
 | 1 | Failure Detector | settled / failed_on_chain / **uncertain_held** / expired_never_landed; never calls an uncertain payment safe to retry; retry-storm detection | `src/engines/detector.mjs` | tests + live `detect` |
 | 2 | Root Cause Engine | Decodes envelope + result XDR (incl. fee-bump inner), classifies every op (`op_no_trust`, `op_underfunded`, `op_line_full`, `op_no_destination`, memo missing, atomic rollback…) with technical evidence | `src/engines/root-cause.mjs` `diagnoseTx` | real mainnet fixtures |
 | 3 | Recovery Planner | Safest recovery sequence: recipient trustline → claimable park → re-issue; **unsigned XDR per signer**, consecutive sequences, human approval per step, **sequence re-validation before signing** (stale XDR flagged + rebuilt); claimable amounts aggregated per destination; fee-bump XDR for uncertain txs | `src/engines/planner.mjs` `recoveryPlan`, `src/flow.mjs` `feeBumpQuote`/`buildFeeBumpXdr` (replace-by-fee 10× rule) | tests assert 0 signatures |
-| 4 | Duplicate Guard | Hard identity = **sender + stable idempotency key** (blocks cross-batch/retry/restart; recurring salary with a new key passes; same key from another sender passes). No key → attribute similarity only **warns** for operator confirmation, never hard-blocks — honest limit: without a key, duplication cannot be proven. Atomic cross-process reservation (lockfile + reload-inside-lock + rename); settled never releasable; intra-plan duplicates flagged | `src/engines/guard.mjs` | 39 tests incl. concurrency + P0 regressions |
+| 4 | Duplicate Guard | Hard identity = **sender + stable idempotency key** (blocks cross-batch/retry/restart; recurring salary with a new key passes; same key from another sender passes). No key → attribute similarity only **warns** for operator confirmation, never hard-blocks — honest limit: without a key, duplication cannot be proven. Atomic cross-process reservation (lockfile with pid/token + stale-lock recovery from crashed owners + reload-inside-lock + rename); every reservation returns a unique **reservationId** — settle/release address only that ID, never fingerprint lookup; settled never releasable; intra-plan duplicates flagged | `src/engines/guard.mjs` | 41 tests incl. concurrency, stale-lock crash recovery + P0 regressions |
 | 5 | Payout Reconciler | Batch CSV expected vs ledger per row: settled / duplicate / stranded_claimable / failed / missing / settled_memo_mismatch + summary; stranded & dead claimable detection | `src/engines/reconciler.mjs` (one-to-one matching); `src/batch.mjs` | tests + 5,000-row run |
 | 6 | Recovery Simulator | Predicts per-step/per-row result codes **before signing**: sender balance accumulated across batch, fees, minimum reserve, asset authorization, trustline/line-full | `src/engines/simulator.mjs` `simulatePlan`/`simulateBatch` | tests + live `simulate` |
 
@@ -106,11 +106,14 @@ node bin/settleback.mjs report <hash> --out report.md
 node bin/settleback.mjs reconcile batch.csv --account <G…> [--csv-out out.csv]
 node bin/settleback.mjs batch batch.csv --fixture onchain.json
 node bin/settleback.mjs claimable <G…>     # stranded/dead claimable balances
-node bin/settleback.mjs guard check|reserve|settled state.json --destination G… --asset XLM --amount N
+node bin/settleback.mjs guard reserve state.json --sender G… --key K --destination G… --asset XLM --amount N  # returns reservationId
+node bin/settleback.mjs guard settled|release state.json --reservation <reservationId> [--hash h]
 node bin/settleback.mjs scan --pages 60    # classify recent mainnet failures
 ```
 
 Read-only against Horizon mainnet. No custody, no keys, no submission — ever.
 MIT licensed.
 
-**Production limit (honest):** guard persistence is a single-host file with atomic lockfile reservation — safe for concurrent processes on one host (tested: 4 processes, one winner). Multi-host production must move reservations to a transactional store with a unique constraint on (sender, idempotency_key). Without stable idempotency keys from the sending app, duplicate protection degrades to similarity warnings.
+**Production limit (honest):** guard persistence is a single-host file with atomic lockfile reservation — safe for concurrent processes on one host (tested: 4 processes, one winner; lock abandoned by a crashed process is detected via dead pid / age and recovered, live locks are never stolen). Multi-host production must move reservations to a transactional store with a unique constraint on (sender, idempotency_key). Without stable idempotency keys from the sending app, duplicate protection degrades to similarity warnings.
+
+**Validation limits (honest):** no external pilot yet; the testnet recovery proof is operator-run with an ephemeral independent signer — it is not an external independent signer audit; the 1,000-scenario benchmark is synthetic and limited to scenarios we defined, not proof against all production conditions.

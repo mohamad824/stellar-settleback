@@ -39,11 +39,15 @@ try {
     const accounts = [diag.source, ...diag.operations.map(o => o.destination).filter(Boolean)];
     out({ hash: arg, simulation: simulatePlan(plan, await fetchAccountStates(accounts)) });
   } else if (cmd === 'guard') {
-    // settleback guard check|reserve|settled <state.json> --destination G.. --asset XLM|CODE:ISSUER --amount N  [--memo m] [--hash h] (batch id is NOT part of the digest: same payout in another batch still blocks)
+    // settleback guard check|reserve <state.json> --sender G.. --key K --destination G.. --asset XLM|CODE:ISSUER --amount N [--memo m] [--confirm-similar]
+    // settleback guard settled|release <state.json> --reservation <reservationId> [--hash h]
+    // reserve returns a unique reservationId; settled/release require that exact ID (never fingerprint lookup).
     const guard = new DuplicateGuard(rest[1]);
-    const payout = { destination: flag('--destination'), asset: flag('--asset'), amount: flag('--amount'), memo: flag('--memo') || '' };
-    out(arg === 'reserve' ? guard.reserve(payout, flag('--by') || 'operator')
-      : arg === 'settled' ? guard.markSettled(payout, flag('--hash'))
+    const payout = { sender: flag('--sender'), idempotencyKey: flag('--key'),
+      destination: flag('--destination'), asset: flag('--asset'), amount: flag('--amount'), memo: flag('--memo') || '' };
+    out(arg === 'reserve' ? guard.reserve(payout, flag('--by') || 'operator', { confirmSimilar: argv.includes('--confirm-similar') })
+      : arg === 'settled' ? guard.markSettled(flag('--reservation'), flag('--hash'))
+      : arg === 'release' ? guard.release(flag('--reservation'))
       : guard.check(payout));
   } else if (cmd === 'batch') {
     // settleback batch <batch.csv> --fixture <onchain.json> | --account <G...>
