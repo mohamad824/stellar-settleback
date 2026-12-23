@@ -10,7 +10,9 @@
 // Running it is reproduction, not validation — validation is a reviewer
 // publishing where the results disagree with the claims (docs/VALIDATION.md).
 import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 const full = process.argv.includes('--full');
 const results = [];
@@ -31,15 +33,20 @@ step('synthetic benchmark 1,000 scenarios (bench/scenarios.mjs)', () => {
   return `${out.pass}/${out.scenarios} checks (synthetic — not production proof)`;
 });
 step('pilot kit offline end-to-end (recorded mainnet batch)', () => {
-  const out = run('node', ['scripts/pilot-kit.mjs', '--offline', '--out', '/tmp/settleback-pilot-out']);
+  // Fresh out dir per run: a stale guard-state from an earlier run must not
+  // block reproduction (gate-failure release now frees it, but isolation is
+  // what makes the result reproducible).
+  const pilotOut = mkdtempSync(join(tmpdir(), 'settleback-pilot-'));
+  const out = run('node', ['scripts/pilot-kit.mjs', '--offline', '--out', pilotOut]);
   if (!out.includes('NOT a customer pilot')) throw new Error('honest label missing from receipt');
-  const receipt = JSON.parse(readFileSync('/tmp/settleback-pilot-out/receipt.json', 'utf8'));
+  const receipt = JSON.parse(readFileSync(join(pilotOut, 'receipt.json'), 'utf8'));
   if (!receipt.plan.steps.length || receipt.plan.steps.some(s => s.signed)) throw new Error('plan missing or signed');
   // Offline XDR must be DRAFT: final gate ran (reservations bound) but
   // current sequences/state cannot be fetched offline.
   if (!receipt.gate || receipt.gate.ok !== false || !/DRAFT/.test(receipt.gate.label) ||
       receipt.gate.reservationsBound !== true) throw new Error('pilot final-gate verdict missing or dishonest offline');
-  return `${receipt.diagnosis.operationCount} ops diagnosed, ${receipt.plan.steps.length} unsigned recovery steps, final gate: DRAFT offline (reservations bound), receipt written`;
+  if (!receipt.gate.reservation.releasedOnGateFailure?.length) throw new Error('gate-failure reservation release missing');
+  return `${receipt.diagnosis.operationCount} ops diagnosed, ${receipt.plan.steps.length} unsigned recovery steps, final gate: DRAFT offline (reservations bound, then released on gate failure), receipt written`;
 });
 step('evidence inventory present', () => {
   const files = ['evidence/README.md', 'evidence/case-batch100-report.md', 'evidence/benchmark-2026-12-23.md',
