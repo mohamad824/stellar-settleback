@@ -60,7 +60,7 @@ if (process.argv[2] === '--worker') {
           connectionTimeoutMillis: 3000, query_timeout: 5000, max: 2 });
         let out;
         try {
-          const store = new PostgresGuardStore(pool); await store.init(); const guard = new AsyncDuplicateGuard(store);
+          const store = new PostgresGuardStore(pool); try { await store.init(); } catch { await sleep(300); await store.init(); } const guard = new AsyncDuplicateGuard(store);
           if (cmd.action === 'reserve') {
             const r = await guard.reserve(pay(cmd.key), host);
             out = { host, reserved: !!r.reserved, blocked: !!r.blocked,
