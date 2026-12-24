@@ -42,7 +42,7 @@ jobs:
           cp docs/daily-scan.md /tmp/scan-out/docs/
           if git ls-remote --exit-code --heads origin daily-scan >/dev/null 2>&1; then
             git fetch origin daily-scan
-            git checkout -B daily-scan origin/daily-scan
+            git checkout -f -B daily-scan origin/daily-scan
           else
             git checkout --orphan daily-scan
             git rm -rf . >/dev/null 2>&1 || true
