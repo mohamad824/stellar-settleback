@@ -8,7 +8,7 @@
   },
   "scripts": {
     "test": "node --test",
-    "demo": "node -e \"console.log('Demo60 (live): https://mohamad824.github.io/stellar-settleback/  \u00b7  Evidence: https://mohamad824.github.io/stellar-settleback/evidence.html')\"",
+    "demo": "node -e \"console.log('Demo60 (live): https://mohamad824.github.io/stellar-settleback/  ·  Evidence: https://mohamad824.github.io/stellar-settleback/evidence.html')\"",
     "test:postgres": "node --test test/postgres.integration.test.mjs",
     "pilot": "node scripts/pilot-kit.mjs",
     "reproduce": "node scripts/reproduce.mjs",
@@ -21,7 +21,7 @@
   },
   "license": "MIT",
   "dependencies": {
-    "@stellar/stellar-sdk": "17.4.0"
+    "@stellar/stellar-sdk": "^17.5.0"
   },
   "devDependencies": {
     "pg": "^8.23.1",

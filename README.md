@@ -28,7 +28,7 @@ payouts) is the same six engines at company scale.
 3. **CLI (2 commands):**
    ```bash
    npm ci && npm test   # 97-test suite: 96 pass + 1 Postgres integration (skipped without SETTLEBACK_PG_URL; runs in CI)
-   # Requires Node >= 22.13.0 (node:sqlite unflagged from 22.13.0; @stellar/stellar-sdk 17.4.0 needs >=22.12.0)
+   # Requires Node >= 22.13.0 (node:sqlite unflagged from 22.13.0; @stellar/stellar-sdk 17.5.0 needs >=22.12.0)
    node bin/settleback.mjs plan 890a4c02557fc5dc57f16b18f132ae49d297154792a793d76ced785f1814efae
    ```
 
