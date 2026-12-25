@@ -19,5 +19,12 @@
     "scanned": 5000,
     "failedTransactions": 2201,
     "payoutRelevantTotal": 174
+  },
+  {
+    "generatedAt": "2026-12-25T09:32:03.130Z",
+    "source": "GitHub Actions workflow",
+    "scanned": 5000,
+    "failedTransactions": 1650,
+    "payoutRelevantTotal": 205
   }
 ]

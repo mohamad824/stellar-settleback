@@ -3,30 +3,30 @@
 > operator-run daily scan — NOT user traction, NOT a customer pilot, NOT independent validation.
 
 - Source: **GitHub Actions workflow**
-- Generated: 2026-12-24T09:24:47.096Z
-- Window: ledgers 66162555–66162571 (2026-12-24T09:23:18Z → 2026-12-24T09:24:38Z)
-- Scanned: **5,000 mainnet transactions** · failed: **2,201** (44.02%)
-- Payment + path-payment operation failures: 625
-- Payout-relevant failures (filtered, definition below): **174**
-- Trading-offer failures excluded from that number: 1971 (of which underfunded: 152)
+- Generated: 2026-12-25T09:32:03.130Z
+- Window: ledgers 66179921–66179936 (2026-12-25T09:30:44Z → 2026-12-25T09:31:59Z)
+- Scanned: **5,000 mainnet transactions** · failed: **1,650** (33.00%)
+- Payment + path-payment operation failures: 764
+- Payout-relevant failures (filtered, definition below): **205**
+- Trading-offer failures excluded from that number: 1089 (of which underfunded: 161)
 
 Definition: payout-relevant = raw result codes in the payment, path-payment, or create-account families whose class is op_underfunded, op_no_destination, op_no_trust, op_line_full, or op_not_authorized; trading-offer failures (manageSellOffer*/manageBuyOffer*/createPassiveSellOffer*), claimable/trustline/contract failures, and slippage guards (op_under_destmin/op_over_sendmax/op_too_few_offers) are excluded.
 
 | payout class (payment/path-payment/create-account only) | count |
 |---|---|
-| op_underfunded | 174 |
+| op_underfunded | 198 |
 | op_no_destination | 0 |
 | op_no_trust | 0 |
-| op_line_full | 0 |
+| op_line_full | 7 |
 | op_not_authorized | 0 |
 
 | failure family (raw result code) | count |
 |---|---|
-| trading_offer | 1971 |
-| path_payment | 608 |
-| payment | 17 |
-| create_account | 16 |
-| other | 4 |
+| trading_offer | 1089 |
+| path_payment | 677 |
+| contract | 123 |
+| payment | 87 |
+| create_account | 10 |
 | trustline | 2 |
 
 Honest scope: most mainnet failures are trading-bot slippage guards
@@ -51,3 +51,4 @@ Reproduce: `node scripts/daily-scan.mjs` · pilot kit: `npm run pilot` · eviden
 | 2026-12-23T08:01:04.464Z | GitHub Actions workflow (payout-relevant corrected 244 -> 154 same day; trading-offer underfunded excluded) | 5000 | 756 | 154 |
 | 2026-12-23T08:25:44.247Z | operator local re-run (not a workflow result) | 5000 | 1004 | 94 |
 | 2026-12-24T09:24:47.096Z | GitHub Actions workflow | 5000 | 2201 | 174 |
+| 2026-12-25T09:32:03.130Z | GitHub Actions workflow | 5000 | 1650 | 205 |
