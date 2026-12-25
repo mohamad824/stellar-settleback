@@ -1,6 +1,6 @@
 {
   "name": "stellar-settleback",
-  "version": "0.3.3",
+  "version": "0.4.0",
   "description": "Autonomous payment recovery & reconciliation infrastructure for Stellar disbursement and agent-payment operators. Read-only diagnosis, unsigned recovery XDR, human approval. No custody, no keys, no execution.",
   "type": "module",
   "bin": {
@@ -12,7 +12,9 @@
     "test:postgres": "node --test test/postgres.integration.test.mjs",
     "pilot": "node scripts/pilot-kit.mjs",
     "reproduce": "node scripts/reproduce.mjs",
-    "daily-scan": "node scripts/daily-scan.mjs"
+    "daily-scan": "node scripts/daily-scan.mjs",
+    "e2e": "node scripts/e2e-demo.mjs --testnet",
+    "self-verify": "node scripts/self-verify.mjs"
   },
   "engines": {
     "node": ">=22.13.0"

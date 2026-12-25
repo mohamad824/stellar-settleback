@@ -13,3 +13,7 @@ export { parseCsv, reconcile, classifyClaimable } from './engines/reconciler.mjs
 export { simulatePlan, simulateBatch } from './engines/simulator.mjs';
 export { runFlow, feeBumpQuote, buildFeeBumpXdr } from './flow.mjs';
 export { analyzeBatch } from './batch.mjs';
+export { assessRecoveryConfidence, recoveryConfidence, CONFIDENCE_VERDICTS } from './engines/confidence.mjs';
+export { createLineage, appendLineageEvent, recordLedgerOutcome, verifyLineage, serializeLineage, parseLineage, lineageStatus } from './engines/lineage.mjs';
+export { verifyRecovery, verifyRecoveryIndependently, decodeUnsignedXdr, amountToStroops } from './engines/verifier.mjs';
+export { SettleBackError, InvalidInputError, MalformedXdrError, LineageIntegrityError, MissingEvidenceError, StaleEvidenceError, UnknownEvidenceError } from './errors.mjs';

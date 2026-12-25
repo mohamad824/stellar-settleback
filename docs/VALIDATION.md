@@ -27,7 +27,7 @@ npm run reproduce            # offline tier, no network, no database
 npm run reproduce -- --full  # + real PostgreSQL, multi-server sim, testnet proof
 ```
 
-Offline tier: full test suite (59 tests: 58 pass + 1 PostgreSQL
+Offline tier: full test suite (97 tests: 96 pass + 1 PostgreSQL
 integration skipped without `SETTLEBACK_PG_URL`), 1,000-scenario /
 1,450-check synthetic benchmark, pilot kit end-to-end on the recorded
 real mainnet batch, evidence inventory check. Scope of the inventory

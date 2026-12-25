@@ -1,6 +1,59 @@
 name: CI
 on: [push, pull_request]
+permissions:
+  contents: read
 jobs:
+  checks:
+    # Syntax lint, secret scan, production dependency audit, plus the
+    # offline self-verify / e2e demo. Self-verify is the project checking
+    # itself — CI green is not independent validation (docs/VALIDATION.md).
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: '22.13.0', cache: npm }
+      - run: npm ci
+      - name: Lint — syntax-check every .mjs file
+        run: |
+          find . -path ./node_modules -prune -o -path ./test-results -prune -o -name '*.mjs' -print0 \
+            | sort -z | xargs -0 -n1 node --check
+          echo "syntax OK: $(find . -path ./node_modules -prune -o -name '*.mjs' -print | wc -l) .mjs files"
+      - name: Secret scan — grep for credential patterns
+        # Provider-shaped patterns + quoted credential assignments. Only
+        # file:line is printed, never the matched value. The throwaway
+        # Postgres password for the local CI service below is not a real
+        # credential; a URL-credential pattern is intentionally omitted
+        # because it false-positives on that local test database URL.
+        run: |
+          patterns=(
+            '\bS[A-Z2-7]{55}\b'
+            'AKIA[0-9A-Z]{16}'
+            '-----BEGIN [A-Z ]*PRIVATE KEY-----'
+            'ghp_[A-Za-z0-9]{36,}'
+            'github_pat_[A-Za-z0-9_]{20,}'
+            'xox[baprs]-[A-Za-z0-9-]{10,}'
+            '\bsk-[A-Za-z0-9_-]{20,}'
+            "(api[_-]?key|secret|password|passwd|access[_-]?token|auth[_-]?token)[\"']?[[:space:]]*[:=][[:space:]]*[\"'][^\"']{12,}[\"']"
+          )
+          hits=""
+          for pattern in "${patterns[@]}"; do
+            found=$(grep -RInE --exclude-dir=.git --exclude-dir=node_modules \
+              --exclude-dir=test-results -e "$pattern" . \
+              | cut -d: -f1,2 || true)
+            [ -n "$found" ] && hits="${hits}${found}"$'\n'
+          done
+          if [ -n "$hits" ]; then
+            echo "Possible secrets found (file:line only):"
+            printf '%s' "$hits" | sort -u
+            exit 1
+          fi
+          echo "secret scan clean (${#patterns[@]} patterns)"
+      - name: Audit production dependencies (high and above)
+        run: npm audit --omit=dev --audit-level=high
+      - name: Self-verify evidence/lineage/guard/reconciliation (offline)
+        run: node scripts/self-verify.mjs --skip-tests
+      - name: E2E demo offline fixture + existing testnet evidence (read-only)
+        run: node scripts/e2e-demo.mjs --testnet --json > /dev/null
   test:
     runs-on: ubuntu-latest
     strategy:
@@ -10,9 +63,20 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
-        with: { node-version: '${{ matrix.node-version }}' }
+        with: { node-version: '${{ matrix.node-version }}', cache: npm }
       - run: npm ci
-      - run: npm test
+      - name: Test (report saved as artifact)
+        run: |
+          mkdir -p test-results
+          npm test 2>&1 | tee test-results/test-report.txt
+      - name: Upload test report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-report-node-${{ matrix.node-version }}
+          path: test-results/
+          retention-days: 14
+          if-no-files-found: warn
   postgres-integration:
     runs-on: ubuntu-latest
     services:
@@ -28,8 +92,19 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
-        with: { node-version: '22.13.0' }
+        with: { node-version: '22.13.0', cache: npm }
       - run: npm ci
-      - run: npm run test:postgres
+      - name: Postgres integration test (report saved as artifact)
+        run: |
+          mkdir -p test-results
+          npm run test:postgres 2>&1 | tee test-results/postgres-test-report.txt
         env:
           SETTLEBACK_PG_URL: postgres://postgres:settleback@localhost:5432/settleback
+      - name: Upload postgres test report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-report-postgres
+          path: test-results/
+          retention-days: 14
+          if-no-files-found: warn

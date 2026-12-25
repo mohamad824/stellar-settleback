@@ -57,7 +57,7 @@ or posted. Honest framing is mandatory in every version: pilot zero, no independ
 
 A reviewer with only the repo should be able to verify, in order:
 
-1. `npm ci && npm test` — 59-test suite: 58 pass + 1 PostgreSQL integration skipped without SETTLEBACK_PG_URL (runs in CI), Node ≥22.13.0.
+1. `npm ci && npm test` — 97-test suite: 96 pass + 1 PostgreSQL integration skipped without SETTLEBACK_PG_URL (runs in CI), Node ≥22.13.0.
 2. Demo60 one-click: real 100-payment mainnet batch → diagnosis →
    unsigned plan → reservePlan binds all payouts → verifyBeforeSigning
    refuses unreserved, then passes → receipt.

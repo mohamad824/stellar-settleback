@@ -27,7 +27,7 @@ payouts) is the same six engines at company scale.
    [`evidence/case-batch100-report.md`](evidence/case-batch100-report.md).
 3. **CLI (2 commands):**
    ```bash
-   npm ci && npm test   # 59-test suite: 58 pass + 1 Postgres integration (skipped without SETTLEBACK_PG_URL; runs in CI)
+   npm ci && npm test   # 97-test suite: 96 pass + 1 Postgres integration (skipped without SETTLEBACK_PG_URL; runs in CI)
    # Requires Node >= 22.13.0 (node:sqlite unflagged from 22.13.0; @stellar/stellar-sdk 17.4.0 needs >=22.12.0)
    node bin/settleback.mjs plan 890a4c02557fc5dc57f16b18f132ae49d297154792a793d76ced785f1814efae
    ```
@@ -52,9 +52,28 @@ every branch unit-tested.
 | 1 | Failure Detector | settled / failed_on_chain / **uncertain_held** / expired_never_landed; never calls an uncertain payment safe to retry; retry-storm detection | `src/engines/detector.mjs` | tests + live `detect` |
 | 2 | Root Cause Engine | Decodes envelope + result XDR (incl. fee-bump inner), classifies every op (`op_no_trust`, `op_underfunded`, `op_line_full`, `op_no_destination`, memo missing, atomic rollback…) with technical evidence | `src/engines/root-cause.mjs` `diagnoseTx` | real mainnet fixtures |
 | 3 | Recovery Planner | Safest recovery sequence: recipient trustline → claimable park → re-issue; **unsigned XDR per signer**, consecutive sequences, human approval per step, **sequence re-validation before signing** (stale XDR flagged + rebuilt); **final gate binds Duplicate Guard reservations** (`reservePlan` → `verifyBeforeSigning` with reservationIds → sign → `markSettled(reservationId)`; unreserved plans and blocked steps without XDR never pass, pure operator top-up excepted); claimable amounts aggregated per destination; fee-bump XDR for uncertain txs | `src/engines/planner.mjs` `recoveryPlan`, `src/flow.mjs` `feeBumpQuote`/`buildFeeBumpXdr` (replace-by-fee 10× rule) | tests assert 0 signatures |
-| 4 | Duplicate Guard | Hard identity = **sender + stable idempotency key** (blocks cross-batch/retry/restart; recurring salary with a new key passes; same key from another sender passes). No key → attribute similarity only **warns** for operator confirmation, never hard-blocks — honest limit: without a key, duplication cannot be proven. Reservation persistence is a store interface: in-memory, single-host JSON file (lockfile + stale-lock recovery), or a **shared transactional database** — `SqliteGuardStore` (WAL, reference backend) / `PostgresGuardStore` (multi-host) where `UNIQUE(sender, idempotency_key)` arbitrates concurrent hosts, exactly one reservation wins; every reservation returns a unique **reservationId** — settle/release address only that ID, never fingerprint lookup; settled never releasable; reservations are leases (default 24h TTL, expired reserved records stop blocking and are lazily released, settled never expires) and a failed final gate releases the reservations that run made so a DRAFT plan never locks the payout; intra-plan duplicates flagged; on-chain matching includes memo+sender with `native`→XLM normalization — attribute similarity without the same key **warns** for recorded operator confirmation, same key hard-blocks | `src/engines/guard.mjs` | 59-test suite (58 pass + 1 Postgres integration) incl. 8-process DB race, crash rollback, stale-lock recovery + audit regressions |
+| 4 | Duplicate Guard | Hard identity = **sender + stable idempotency key** (blocks cross-batch/retry/restart; recurring salary with a new key passes; same key from another sender passes). No key → attribute similarity only **warns** for operator confirmation, never hard-blocks — honest limit: without a key, duplication cannot be proven. Reservation persistence is a store interface: in-memory, single-host JSON file (lockfile + stale-lock recovery), or a **shared transactional database** — `SqliteGuardStore` (WAL, reference backend) / `PostgresGuardStore` (multi-host) where `UNIQUE(sender, idempotency_key)` arbitrates concurrent hosts, exactly one reservation wins; every reservation returns a unique **reservationId** — settle/release address only that ID, never fingerprint lookup; settled never releasable; reservations are leases (default 24h TTL, expired reserved records stop blocking and are lazily released, settled never expires) and a failed final gate releases the reservations that run made so a DRAFT plan never locks the payout; intra-plan duplicates flagged; on-chain matching includes memo+sender with `native`→XLM normalization — attribute similarity without the same key **warns** for recorded operator confirmation, same key hard-blocks | `src/engines/guard.mjs` | 97-test suite (96 pass + 1 Postgres integration) incl. 8-process DB race, crash rollback, stale-lock recovery + audit regressions |
 | 5 | Payout Reconciler | Batch CSV expected vs ledger per row: settled / duplicate / stranded_claimable / failed / missing / settled_memo_mismatch + summary; sender is part of identity when both sides carry it; two-phase matching (exact memo first, mismatch from leftovers) so row order cannot steal a payment; `missing` (unknown) rows are grouped widen-scan/verify-first, never re-issue, and intra-batch duplicates are held for operator decision; stranded & dead claimable detection | `src/engines/reconciler.mjs` (one-to-one matching); `src/batch.mjs` | tests + logged 5,000-row perf evidence |
 | 6 | Recovery Simulator | Predicts per-step/per-row result codes **before signing**: sender balance accumulated across batch, fees, minimum reserve, asset authorization (new trustline for an AUTH_REQUIRED asset predicts `op_not_authorized` until issuer authorizes), trustline/line-full, atomic-chunk spend rollback on predicted failure | `src/engines/simulator.mjs` `simulatePlan`/`simulateBatch` | tests + live `simulate` |
+
+## Innovation layer (v0.4.0)
+
+- **Recovery Confidence Engine** (`src/engines/confidence.mjs`): deterministic
+  SAFE_TO_REVIEW / NEEDS_REVALIDATION / HUMAN_INVESTIGATION_REQUIRED / BLOCKED
+  from observable evidence; missing/stale/unknown/conflicting named per item;
+  no probabilistic score presented as safety.
+- **Transaction Recovery Lineage** (`src/engines/lineage.mjs`): stable
+  content-hash IDs, hash-chained immutable events original→failure→root
+  cause→proposal→approval→ledger tx→reconciliation; settled impossible
+  without ledger evidence; tamper detected.
+- **Independent Recovery Verification** (`src/engines/verifier.mjs`): trusts
+  only operator intent + decoded unsigned XDR, never planner claims; 13
+  checks sender/destination/asset/amount-stroops/sequence/fee/balance/
+  duplicate/reservation/ledger state; UNKNOWN fails closed.
+- `npm run e2e` offline end-to-end demo + existing testnet evidence;
+  `npm run self-verify` self-verification (not independent validation).
+  Audit: [AUDIT-BASELINE.md](AUDIT-BASELINE.md) · [INNOVATION.md](INNOVATION.md)
+  · [REPRODUCE.md](REPRODUCE.md) · [VALIDATION-REPORT.md](VALIDATION-REPORT.md)
 
 ## Two modes, one core
 
