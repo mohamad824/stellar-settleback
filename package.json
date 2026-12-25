@@ -8,7 +8,7 @@
   },
   "scripts": {
     "test": "node --test",
-    "demo": "node -e \"console.log('Demo60 (live): https://mohamad824.github.io/stellar-settleback/  ·  Evidence: https://mohamad824.github.io/stellar-settleback/evidence.html')\"",
+    "demo": "node -e \"console.log('Demo60 (live): https://mohamad824.github.io/stellar-settleback/  \u00b7  Evidence: https://mohamad824.github.io/stellar-settleback/evidence.html')\"",
     "test:postgres": "node --test test/postgres.integration.test.mjs",
     "pilot": "node scripts/pilot-kit.mjs",
     "reproduce": "node scripts/reproduce.mjs",
@@ -26,5 +26,8 @@
   "devDependencies": {
     "pg": "^8.23.1",
     "pg-mem": "^3.0.14"
+  },
+  "overrides": {
+    "axios": "^1.22.0"
   }
 }
