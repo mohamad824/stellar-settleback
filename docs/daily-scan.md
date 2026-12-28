@@ -3,33 +3,33 @@
 > operator-run daily scan — NOT user traction, NOT a customer pilot, NOT independent validation.
 
 - Source: **GitHub Actions workflow**
-- Generated: 2026-12-27T09:27:54.620Z
-- Window: ledgers 66214420–66214439 (2026-12-27T09:26:14Z → 2026-12-27T09:27:49Z)
-- Scanned: **5,000 mainnet transactions** · failed: **586** (11.72%)
-- Payment + path-payment operation failures: 604
-- Payout-relevant failures (filtered, definition below): **166**
-- Trading-offer failures excluded from that number: 40 (of which underfunded: 2)
+- Generated: 2026-12-28T10:25:14.611Z
+- Window: ledgers 66232377–66232405 (2026-12-28T10:22:49Z → 2026-12-28T10:25:09Z)
+- Scanned: **5,000 mainnet transactions** · failed: **1,571** (31.42%)
+- Payment + path-payment operation failures: 1,554
+- Payout-relevant failures (filtered, definition below): **71**
+- Trading-offer failures excluded from that number: 60 (of which underfunded: 40)
 
 Definition: payout-relevant = raw result codes in the payment, path-payment, or create-account families whose class is op_underfunded, op_no_destination, op_no_trust, op_line_full, or op_not_authorized; trading-offer failures (manageSellOffer*/manageBuyOffer*/createPassiveSellOffer*), claimable/trustline/contract failures, and slippage guards (op_under_destmin/op_over_sendmax/op_too_few_offers) are excluded.
 
 | payout class (payment/path-payment/create-account only) | count |
 |---|---|
-| op_underfunded | 163 |
-| op_no_destination | 0 |
+| op_underfunded | 67 |
+| op_no_destination | 1 |
 | op_no_trust | 0 |
 | op_line_full | 3 |
 | op_not_authorized | 0 |
 
 | failure family (raw result code) | count |
 |---|---|
-| path_payment | 548 |
-| payment | 56 |
-| trading_offer | 40 |
-| create_account | 15 |
-| claimable | 9 |
-| trustline | 5 |
-| contract | 4 |
-| other | 2 |
+| path_payment | 1515 |
+| trading_offer | 60 |
+| payment | 39 |
+| create_account | 25 |
+| trustline | 7 |
+| claimable | 6 |
+| other | 4 |
+| contract | 2 |
 
 Honest scope: most mainnet failures are trading-bot slippage guards
 (`op_under_destmin` / `op_over_sendmax`) and trading-offer failures;
@@ -56,3 +56,4 @@ Reproduce: `node scripts/daily-scan.mjs` · pilot kit: `npm run pilot` · eviden
 | 2026-12-25T09:32:03.130Z | GitHub Actions workflow | 5000 | 1650 | 205 |
 | 2026-12-26T09:06:36.968Z | GitHub Actions workflow | 5000 | 1139 | 58 |
 | 2026-12-27T09:27:54.620Z | GitHub Actions workflow | 5000 | 586 | 166 |
+| 2026-12-28T10:25:14.611Z | GitHub Actions workflow | 5000 | 1571 | 71 |
