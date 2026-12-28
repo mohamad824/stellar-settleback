@@ -15,6 +15,12 @@ agent payments on Stellar, whose batch partially failed at 2 a.m. Individual
 mode (one tx hash) is the entry door; mass mode (batch CSV, thousands of
 payouts) is the same six engines at company scale.
 
+**Status (28 Dec 2026):** v0.4.0 on `main`, CI green; daily payout-failure
+scan 4/7 scheduled runs done (24–27 Dec, latest 27 Dec: 166 payout-relevant
+failures in 5,000 scanned mainnet transactions); **customer pilot: zero**,
+independent reviewer: none yet. Operator-run evidence only — not traction,
+not independent validation, not production-ready.
+
 ## 60-second judge path
 
 1. **Demo (no install):** https://mohamad824.github.io/stellar-settleback/ — one
@@ -88,7 +94,13 @@ every branch unit-tested.
   `evidence/perf-batch5000-2026-12-23.md`; the claim that travels is the
   test-asserted bound: 5,000 rows < 5 s).
 
-## Evidence (fresh, 23 Dec 2026)
+## Evidence (23 Dec 2026 scan; daily scan updated 28 Dec 2026)
+
+Daily scan (operator-run, `daily-scan` branch): **4/7 scheduled runs**
+completed 24–27 Dec 2026, each scanning 5,000 mainnet transactions;
+payout-relevant failures per run: 174 (24 Dec), 205 (25 Dec), 58 (26 Dec),
+166 (27 Dec). Remaining scheduled runs 28–30 Dec have not happened yet, so
+7-day consistency is not yet proven.
 
 `evidence/` — own-CLI scan of **12,000 mainnet transactions in ~3 minutes:
 4,686 failed (39.05%)**, 4,102 payment-family op failures. Honest scope: most
@@ -149,13 +161,17 @@ MIT licensed.
 
 **Multi-host guard (honest scope):** several SettleBack hosts can share one transactional reservation database — `UNIQUE(sender, idempotency_key)` + unique `reservation_id`, conditional settle/release. Reference backend `src/stores/sqlite-store.mjs` (WAL) is tested here: 8 processes reserving the same key → exactly one wins; a process killed mid-transaction rolls back (key stays free), a committed reservation survives (key stays blocked). `src/stores/postgres-store.mjs` implements the identical semantics for true multi-host (async `AsyncDuplicateGuard`, inject a pg Pool/Client); its SQL is tested against pg-mem **and a real PostgreSQL server** (`test/postgres.integration.test.mjs`, CI `postgres:17` service + local PostgreSQL 19.0 run: 8 concurrent pools (simulated hosts, one machine), exactly one winner, rollback frees the key — [`evidence/postgres-integration-2026-12-23.md`](evidence/postgres-integration-2026-12-23.md)); a one-VM multi-server simulation (8 separate instance processes behind two TCP proxies: partition cut → partitioned instances fail closed, heal → retries blocked, 150ms latency race; plus streaming-replication standby, primary SIGKILL, promotion — duplicate key stayed blocked, nothing lost) is in [`evidence/multiserver-simulation-2026-12-23.md`](evidence/multiserver-simulation-2026-12-23.md); two-host network-namespace simulation (host A/B separate netns/IPs/routes, veth+bridge, real PostgreSQL 18.7 primary/standby on a CI runner: cross-namespace race exactly one winner, link-down partition fail-closed, heal blocked, SIGKILL primary + standby promotion, pre-failover key stayed blocked — evidence/two-host-simulation-2026-12-23.md, scripts/two-host-simulation.mjs; simulation on one runner, NOT separate physical servers or production deployment) with its exact limits: not separate physical hosts, async replication has a last-transaction loss window (synchronous commit is operator configuration), and a live multi-host production deployment is still operator validation to do, and SQLite on a shared file is not itself a multi-host database. The JSON file store remains single-host. Without stable idempotency keys from the sending app, duplicate protection degrades to similarity warnings.
 
-**Known gaps (honest, 23 Dec 2026):** no independent reviewer yet; **customer
+**Known gaps (honest, 28 Dec 2026):** no independent reviewer yet; **customer
 pilot: zero** (the highest-impact gap); no live multi-host production use —
 the evidence is a one-VM multi-server simulation plus a two-host
 network-namespace simulation on a single CI runner; neither is separate
 physical hosts or a production deployment; the 1,000-scenario benchmark is
-synthetic; the daily scan has exactly one successful **manual workflow_dispatch** run so far (23 Dec 2026; no scheduled run has happened yet — first scheduled run 24 Dec 09:47 WIB);
-traction is **0 stars, 0 forks**; and the clean-clone reproduction 4/4 (at 5dedfe5/v0.3.2, re-run 24 Dec 2026; evidence/clean-clone-reproduce-2026-12-23.md) was
+synthetic; the daily scan has completed **4/7 scheduled runs** (24–27 Dec
+2026; 28–30 Dec runs still pending, so 7-day consistency is not yet proven);
+traction is **0 stars, 0 forks** (checked 28 Dec 2026); and the clean-clone reproduction 4/4 (at 5dedfe5/v0.3.2, re-run 24 Dec 2026; evidence/clean-clone-reproduce-2026-12-23.md) was
 operator-run by the project owner, **not** independent validation.
 
-**Validation limits (honest):** no independent validation and no customer pilot yet; the testnet proof demonstrates the non-custodial technical flow only — ephemeral keypair, signer in the same operator process, private key never enters SettleBack and the signer sits outside the product — it is not a third-party audit; the 1,000-scenario benchmark is synthetic and limited to scenarios we defined, not proof against all production conditions; answered partially by an external-data benchmark (`bench/external-mainnet.mjs`, evidence/external-mainnet-benchmark-2026-12-23.md): 5,000 real mainnet transactions not created by the owner (1,919 failed), diagnose 5,000 ok / 0 crashes; per-op agreement 2,598/2,598 over **failed-transaction operations only** (composition: 93 payout-relevant, 806 trading-offer, 1,699 other — only the 93 are the target population), ground truth = bench-side SDK decode of `result_xdr` mapped through the product's own `classify()` table (shared naming; Horizon list records carry no result_codes, so this verifies decoding plumbing, not naming independently); 600 adversarial mutations **all threw** (0 returned a diagnosis, 0 dangerous verdicts — throwing is counted as threw, not "handled"); checks by category: 15,000 low-information per-transaction echo + 2,598 op-agreement + 4 safety, and the raw total should not be quoted without that composition — external data, NOT external-reviewer validation. Outreach was skipped by the owner; instead the gap is answered with mechanisms anyone can run without us: a self-serve pilot kit (`npm run pilot` — public mainnet case or your own CSV/hash, read-only, receipt out), a one-command evidence reproduction package (`npm run reproduce`, reviewer checklist in `docs/VALIDATION.md`, evidence page `evidence.html`), and a daily operator-run payout-failure scan publishing to the `daily-scan` branch. All three are labelled operator-run: they are **not** a customer pilot, **not** traction, and **not** independent validation — pilot users remain zero and validation remains undone until an operator or reviewer actually runs them and publishes disagreements. The daily scan has exactly one successful **manual workflow_dispatch** run so far (23 Dec 2026; no scheduled run has happened yet — first scheduled run 24 Dec 09:47 WIB) — multi-day consistency is not yet proven — and independent reviewer reproduction has not happened yet, even though the tests and CI pass.
+**Validation limits (honest):** no independent validation and no customer pilot yet; the testnet proof demonstrates the non-custodial technical flow only — ephemeral keypair, signer in the same operator process, private key never enters SettleBack and the signer sits outside the product — it is not a third-party audit; the 1,000-scenario benchmark is synthetic and limited to scenarios we defined, not proof against all production conditions; answered partially by an external-data benchmark (`bench/external-mainnet.mjs`, evidence/external-mainnet-benchmark-2026-12-23.md): 5,000 real mainnet transactions not created by the owner (1,919 failed), diagnose 5,000 ok / 0 crashes; per-op agreement 2,598/2,598 over **failed-transaction operations only** (composition: 93 payout-relevant, 806 trading-offer, 1,699 other — only the 93 are the target population), ground truth = bench-side SDK decode of `result_xdr` mapped through the product's own `classify()` table (shared naming; Horizon list records carry no result_codes, so this verifies decoding plumbing, not naming independently); 600 adversarial mutations **all threw** (0 returned a diagnosis, 0 dangerous verdicts — throwing is counted as threw, not "handled"); checks by category: 15,000 low-information per-transaction echo + 2,598 op-agreement + 4 safety, and the raw total should not be quoted without that composition — external data, NOT external-reviewer validation. Outreach was skipped by the owner; instead the gap is answered with mechanisms anyone can run without us: a self-serve pilot kit (`npm run pilot` — public mainnet case or your own CSV/hash, read-only, receipt out), a one-command evidence reproduction package (`npm run reproduce`, reviewer checklist in `docs/VALIDATION.md`, evidence page `evidence.html`), and a daily operator-run payout-failure scan publishing to the `daily-scan` branch. All three are labelled operator-run: they are **not** a customer pilot, **not** traction, and **not** independent validation — pilot users remain zero and validation remains undone until an operator or reviewer actually runs them and publishes disagreements. The daily scan has completed 4/7 scheduled runs (24–27 Dec 2026, latest
+166 payout-relevant failures in 5,000 scanned) — 7-day consistency is not
+yet proven until the 28–30 Dec runs land — and independent reviewer
+reproduction has not happened yet, even though the tests and CI pass.
