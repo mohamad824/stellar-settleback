@@ -1,64 +1,65 @@
 {
   "label": "operator-run daily scan — NOT user traction, NOT a customer pilot, NOT independent validation",
   "source": "GitHub Actions workflow",
-  "generatedAt": "2026-12-29T10:02:09.952Z",
+  "generatedAt": "2026-12-30T09:54:45.787Z",
   "scanned": 5000,
-  "failedTransactions": 1375,
-  "failureRate": 0.275,
+  "failedTransactions": 1220,
+  "failureRate": 0.244,
   "ledgerRange": [
-    66249389,
-    66249405
+    66266574,
+    66266593
   ],
   "timeRange": [
-    "2026-12-29T10:00:42Z",
-    "2026-12-29T10:02:02Z"
+    "2026-12-30T09:53:01Z",
+    "2026-12-30T09:54:36Z"
   ],
-  "paymentFamilyFailures": 906,
+  "paymentFamilyFailures": 427,
   "payoutDefinition": "payout-relevant = raw result codes in the payment, path-payment, or create-account families whose class is op_underfunded, op_no_destination, op_no_trust, op_line_full, or op_not_authorized; trading-offer failures (manageSellOffer*/manageBuyOffer*/createPassiveSellOffer*), claimable/trustline/contract failures, and slippage guards (op_under_destmin/op_over_sendmax/op_too_few_offers) are excluded",
   "payoutRelevant": {
-    "op_underfunded": 185,
+    "op_underfunded": 286,
     "op_no_destination": 1,
     "op_no_trust": 0,
     "op_line_full": 0,
     "op_not_authorized": 0
   },
-  "payoutRelevantTotal": 186,
+  "payoutRelevantTotal": 287,
   "failureFamilies": {
-    "contract": 34,
-    "path_payment": 792,
-    "trading_offer": 601,
-    "payment": 114,
-    "trustline": 7
+    "trading_offer": 989,
+    "payment": 100,
+    "path_payment": 327,
+    "claimable": 10,
+    "contract": 20
   },
-  "tradingOfferFailures": 601,
-  "tradingOfferUnderfundedExcluded": 65,
+  "tradingOfferFailures": 989,
+  "tradingOfferUnderfundedExcluded": 105,
   "failureClasses": {
-    "op_contract_trapped": 34,
-    "op_over_sendmax": 352,
-    "op_underfunded": 250,
-    "op_under_destmin": 359,
-    "op_offer_not_found": 144,
-    "op_low_reserve": 17,
-    "op_cross_self": 375,
-    "op_invalid_limit": 7,
-    "op_no_destination": 1,
-    "op_too_few_offers": 9
+    "op_offer_not_found": 300,
+    "op_underfunded": 391,
+    "op_cross_self": 584,
+    "op_no_trust": 9,
+    "op_under_destmin": 105,
+    "op_over_sendmax": 30,
+    "unknown": 4,
+    "op_contract_trapped": 17,
+    "op_too_few_offers": 5,
+    "op_no_destination": 1
   },
   "rawCodes": {
-    "invokeHostFunctionTrapped": 34,
-    "pathPaymentStrictReceiveOverSendmax": 352,
-    "manageSellOfferUnderfunded": 53,
-    "paymentUnderfunded": 114,
-    "pathPaymentStrictSendUnderDestmin": 359,
-    "manageSellOfferNotFound": 144,
-    "manageSellOfferLowReserve": 17,
-    "pathPaymentStrictSendUnderfunded": 56,
-    "manageSellOfferCrossSelf": 165,
-    "manageBuyOfferCrossSelf": 210,
-    "manageBuyOfferUnderfunded": 12,
-    "pathPaymentStrictReceiveUnderfunded": 15,
-    "changeTrustInvalidLimit": 7,
-    "pathPaymentStrictSendNoDestination": 1,
-    "pathPaymentStrictReceiveTooFewOffers": 9
+    "manageSellOfferNotFound": 300,
+    "manageSellOfferUnderfunded": 99,
+    "paymentUnderfunded": 100,
+    "manageBuyOfferCrossSelf": 238,
+    "manageSellOfferCrossSelf": 346,
+    "pathPaymentStrictSendUnderfunded": 181,
+    "claimClaimableBalanceNoTrust": 9,
+    "pathPaymentStrictReceiveUnderfunded": 5,
+    "pathPaymentStrictSendUnderDestmin": 105,
+    "pathPaymentStrictReceiveOverSendmax": 30,
+    "claimClaimableBalanceCannotClaim": 1,
+    "invokeHostFunctionTrapped": 17,
+    "invokeHostFunctionResourceLimitExceeded": 3,
+    "manageBuyOfferUnderfunded": 6,
+    "pathPaymentStrictReceiveTooFewOffers": 5,
+    "pathPaymentStrictSendNoDestination": 1
   }
 }
